@@ -62,6 +62,8 @@ pub struct AppSettings {
     pub launch_kill_previous: bool,
     #[serde(default = "default_true")]
     pub show_provider_presets: bool,
+    #[serde(default)]
+    pub use_model_catalog_override: bool,
 }
 
 impl Default for AppSettings {
@@ -70,6 +72,7 @@ impl Default for AppSettings {
             codex_path: String::new(),
             launch_kill_previous: true,
             show_provider_presets: true,
+            use_model_catalog_override: false,
         }
     }
 }

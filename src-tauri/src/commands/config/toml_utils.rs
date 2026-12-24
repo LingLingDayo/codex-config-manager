@@ -40,6 +40,22 @@ pub fn is_line_exact_key(line: &str, target_key: &str) -> bool {
     }
 }
 
+/// 按原文本的换行符与末尾换行风格拼接行，避免无谓改动无关行尾格式
+pub fn join_lines_preserving_style(original: &str, lines: &[String]) -> String {
+    let sep = if original.contains("\r\n") {
+        "\r\n"
+    } else if original.contains('\n') {
+        "\n"
+    } else {
+        "\r\n"
+    };
+    let mut result = lines.join(sep);
+    if original.ends_with('\n') && !lines.is_empty() {
+        result.push_str(sep);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,5 +82,24 @@ mod tests {
         assert_eq!(parse_toml_u64_value("-1"), None);
         assert_eq!(parse_toml_u64_value("\"272000\""), None);
         assert_eq!(parse_toml_u64_value("abc"), None);
+    }
+
+    #[test]
+    fn test_join_lines_preserving_style() {
+        let lines = vec!["a = 1".to_string(), "b = 2".to_string()];
+        assert_eq!(
+            join_lines_preserving_style("a = 1\nb = 2\n", &lines),
+            "a = 1\nb = 2\n"
+        );
+        assert_eq!(
+            join_lines_preserving_style("a = 1\r\nb = 2", &lines),
+            "a = 1\r\nb = 2"
+        );
+        assert_eq!(
+            join_lines_preserving_style("a = 1\r\nb = 2\r\n", &lines),
+            "a = 1\r\nb = 2\r\n"
+        );
+        assert_eq!(join_lines_preserving_style("", &lines), "a = 1\r\nb = 2");
+        assert_eq!(join_lines_preserving_style("a = 1\n", &[]), "");
     }
 }

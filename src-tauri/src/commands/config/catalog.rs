@@ -1,9 +1,23 @@
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 use crate::models::ModelAlias;
 
 use super::field_patcher::apply_top_level_string_field;
 use super::toml_utils::{is_line_exact_key, parse_toml_string_value};
+
+/// Codex 官方本地缓存文件（按优先级只读用作模型元数据基座，绝不读取第三方工具目录）
+const OFFICIAL_MODELS_CACHE_FILES: &[&str] =
+    &["models_cache.json", "models_cache.codex_work_desktop.json"];
+
+const OFFICIAL_6_3_EXPERIMENTAL_TOOLS: &[&str] = &[
+    "request_user_input_async",
+    "send_message_to_user_async",
+    "clock",
+    "literature_search_query",
+    "multi_agent_v2_in_code_mode",
+];
 
 /// 从模型目录 JSON 中查询指定 slug 的显示别名（display_name）
 pub fn parse_display_name_from_catalog(catalog_content: &str, slug: &str) -> String {
@@ -116,6 +130,53 @@ pub fn resolve_catalog_path(codex_dir: &Path, catalog_file: &str) -> PathBuf {
     }
 }
 
+fn normalize_path_for_compare(path: &Path) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(parts.last(), Some(last) if last != "..") {
+                    parts.pop();
+                } else {
+                    parts.push("..".to_string());
+                }
+            }
+            other => {
+                parts.push(other.as_os_str().to_string_lossy().to_string());
+            }
+        }
+    }
+    let joined = parts.join("/");
+    if cfg!(windows) {
+        joined.replace('\\', "/").to_lowercase()
+    } else {
+        joined
+    }
+}
+
+/// 判断 model_catalog_json 的值是否指向本工具自管的目录文件（兼容相对名与绝对路径）
+pub fn is_managed_catalog_value(
+    codex_dir: &Path,
+    catalog_value: &str,
+    managed_file_name: &str,
+) -> bool {
+    let trimmed = catalog_value.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if cfg!(windows) {
+        if trimmed.eq_ignore_ascii_case(managed_file_name) {
+            return true;
+        }
+    } else if trimmed == managed_file_name {
+        return true;
+    }
+    let candidate = resolve_catalog_path(codex_dir, trimmed);
+    let managed = codex_dir.join(managed_file_name);
+    normalize_path_for_compare(&candidate) == normalize_path_for_compare(&managed)
+}
+
 /// 确保 lines 顶层存在生效的指向本工具专属文件（如 ccm-model-catalog.json）的 model_catalog_json 行：
 /// 绝不复用第三方工具的目录文件；若存在旧的行，统一规范为本工具专属文件；
 /// 仅有注释行则恢复启用为专属文件；完全缺失则在顶层规范位置插入。
@@ -138,6 +199,67 @@ pub fn comment_out_model_catalog_json_in_lines(lines: &mut Vec<String>) {
             *line = format!("# {}", without_comment);
         }
     }
+}
+
+/// 仅注释顶层（首个 [section] 之前）指向本工具自管文件的 model_catalog_json 行，
+/// 完整保留注释、顺序、无关字段以及第三方/用户自定义的 model_catalog_json。
+pub fn comment_out_managed_model_catalog_json_in_lines(
+    lines: &mut [String],
+    codex_dir: &Path,
+    managed_file_name: &str,
+) -> bool {
+    let mut changed = false;
+    for line in lines.iter_mut() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            break;
+        }
+        if trimmed.starts_with('#') || !is_line_exact_key(line, "model_catalog_json") {
+            continue;
+        }
+        let Some((_, raw_val)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let value = parse_toml_string_value(raw_val);
+        if is_managed_catalog_value(codex_dir, &value, managed_file_name) {
+            *line = format!("# {}", trimmed);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// 从 Codex 官方本地缓存只读加载 slug -> 完整模型元数据映射
+/// 优先使用 models_cache.json，缺失的 slug 回退到 models_cache.codex_work_desktop.json
+pub fn load_official_models_from_cache(codex_dir: &Path) -> HashMap<String, serde_json::Value> {
+    let mut map = HashMap::new();
+    for file_name in OFFICIAL_MODELS_CACHE_FILES {
+        let cache_path = codex_dir.join(file_name);
+        let Ok(content) = fs::read_to_string(&cache_path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) else {
+            continue;
+        };
+        let Some(models) = value.get("models").and_then(|m| m.as_array()) else {
+            continue;
+        };
+        for entry in models {
+            if !entry.is_object() {
+                continue;
+            }
+            let Some(slug) = entry
+                .get("slug")
+                .and_then(|s| s.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            map.entry(slug.to_string()).or_insert_with(|| entry.clone());
+        }
+    }
+    map
 }
 
 /// 确保条目符合 Codex 校验要求：必须包含 base_instructions 或 model_messages.instructions_template
@@ -248,7 +370,7 @@ pub struct ModelReasoningOverride {
 /// 默认兜底思考强度规格（未在已知数据中的模型沿用完整列表）
 pub const DEFAULT_REASONING_SPEC: ModelReasoningSpec = ModelReasoningSpec {
     default_level: "medium",
-    supported_levels: &["low", "medium", "high", "xhigh", "max", "ultra"],
+    supported_levels: &["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
 };
 
 /// 第一层：系列思考强度规则表（系列基线不含 ultra，由单模型覆盖按需声明）
@@ -274,6 +396,12 @@ pub const SERIES_REASONING_RULES: &[SeriesReasoningRule] = &[
     },
     SeriesReasoningRule {
         series: "gpt-6.2",
+        patterns: &[],
+        default_level: "medium",
+        supported_levels: &["low", "medium", "high", "xhigh", "max"],
+    },
+    SeriesReasoningRule {
+        series: "gpt-6.3",
         patterns: &[],
         default_level: "medium",
         supported_levels: &["low", "medium", "high", "xhigh", "max"],
@@ -321,8 +449,8 @@ pub const SERIES_REASONING_RULES: &[SeriesReasoningRule] = &[
 ];
 
 /// 第二层：单模型覆盖表
-/// ultra 为 Codex 客户端专属档位，客户端仅按目录条目的 supported_reasoning_levels 展示；
-/// 参照 cockpit 社区目录规格（第三方维护，非官方），仅部分型号（sol/astra）声明 ultra，故在此按模型单独覆盖。
+/// ultra / persistent 为 Codex 客户端专属档位，客户端仅按目录条目的 supported_reasoning_levels 展示；
+/// 按型号单独声明以兼容 sol / astra（含 gpt-6.3-astra 的持续与极致模式）。
 pub const MODEL_REASONING_OVERRIDES: &[ModelReasoningOverride] = &[
     ModelReasoningOverride {
         series: "gpt-5.6",
@@ -352,6 +480,13 @@ pub const MODEL_REASONING_OVERRIDES: &[ModelReasoningOverride] = &[
         default_level: None,
         supported_levels: Some(&["low", "medium", "high", "xhigh", "max", "ultra"]),
     },
+    ModelReasoningOverride {
+        series: "gpt-6.3",
+        model: "gpt-6.3-astra",
+        patterns: &[],
+        default_level: None,
+        supported_levels: Some(&["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]),
+    },
 ];
 
 /// 规范化模型 slug（去除大小写、前缀命名空间与 tag）
@@ -373,6 +508,7 @@ pub fn reasoning_level_description(effort: &str) -> &'static str {
         "xhigh" => "Extra high reasoning depth for complex problems",
         "max" => "Maximum reasoning depth for the hardest problems",
         "ultra" => "Maximum reasoning with automatic task delegation",
+        "persistent" => "Keep working on long-running tasks",
         _ => "",
     }
 }
@@ -478,7 +614,7 @@ fn apply_reasoning_spec_to_entry(entry: &mut serde_json::Value, slug: &str) {
     );
 }
 
-/// 为指定 slug 创建一个结构完整且符合 Codex ModelInfo 规范的模型条目
+/// 为指定 slug 创建一个结构完整且对齐 Codex 6.3 ModelInfo 规范的兜底模型条目
 pub fn create_model_entry(slug: &str, display_name: &str) -> serde_json::Value {
     let mut entry = serde_json::json!({
         "slug": slug,
@@ -487,7 +623,7 @@ pub fn create_model_entry(slug: &str, display_name: &str) -> serde_json::Value {
         "default_reasoning_summary": "auto",
         "default_service_tier": null,
         "default_verbosity": "low",
-        "experimental_supported_tools": [],
+        "experimental_supported_tools": OFFICIAL_6_3_EXPERIMENTAL_TOOLS,
         "hidden": false,
         "input_modalities": ["text", "image"],
         "base_instructions": "",
@@ -505,34 +641,181 @@ pub fn create_model_entry(slug: &str, display_name: &str) -> serde_json::Value {
         "instructions_variables": null,
         "model_specialty": null,
         "multi_agent": null,
+        "multi_agent_reasoning_effort": "xhigh",
         "multi_agent_version": "v2",
-        "node_repl_auto_review_required": false,
+        "node_repl_auto_review_required": true,
         "node_repl_disabled": false,
         "permissions": null,
         "prefer_websockets": true,
         "priority": 10,
         "service_tiers": [
-            { "description": "1.5x speed, increased usage", "id": "priority", "name": "Fast" },
-            { "description": "The fastest available responses for latency-sensitive work.", "id": "ultrafast", "name": "Ultrafast" }
+            { "description": "2x speed, increased usage", "id": "priority", "name": "Fast" }
         ],
-        "shell_type": "shell_command",
-        "support_verbosity": true,
-        "supported_in_api": true,
-        "supports_image_detail_original": true,
-        "supports_parallel_tool_calls": true,
-        "supports_personality": false,
-        "supports_reasoning_summaries": true,
-        "supports_reasoning_summary_parameter": true,
-        "supports_search_tool": true,
-        "tool_mode": "code_mode_only",
-        "truncation_policy": { "limit": 10000, "mode": "tokens" },
-        "upgrade": null,
-        "use_responses_lite": true,
-        "visibility": "list",
-        "web_search_tool_type": "text_and_image"
+        "shell_type": "unified_exec"
     });
+    let obj = entry.as_object_mut().unwrap();
+    obj.insert("additional_speed_tiers".to_string(), serde_json::json!(["fast"]));
+    obj.insert("apply_patch_tool_type".to_string(), serde_json::json!("freeform"));
+    obj.insert("context_window".to_string(), serde_json::json!(272000));
+    obj.insert("effective_context_window_percent".to_string(), serde_json::json!(95));
+    obj.insert("max_context_window".to_string(), serde_json::json!(872000));
+    obj.insert("support_verbosity".to_string(), serde_json::json!(true));
+    obj.insert("supported_in_api".to_string(), serde_json::json!(true));
+    obj.insert("supports_image_detail_original".to_string(), serde_json::json!(true));
+    obj.insert("supports_parallel_tool_calls".to_string(), serde_json::json!(true));
+    obj.insert("supports_personality".to_string(), serde_json::json!(false));
+    obj.insert("supports_reasoning_effort_updates".to_string(), serde_json::json!(true));
+    obj.insert("supports_reasoning_summaries".to_string(), serde_json::json!(true));
+    obj.insert("supports_reasoning_summary_parameter".to_string(), serde_json::json!(true));
+    obj.insert("supports_search_tool".to_string(), serde_json::json!(false));
+    obj.insert("tool_mode".to_string(), serde_json::json!("code_mode_only"));
+    obj.insert("truncation_policy".to_string(), serde_json::json!({ "limit": 10000, "mode": "tokens" }));
+    obj.insert("upgrade".to_string(), serde_json::Value::Null);
+    obj.insert("use_responses_lite".to_string(), serde_json::json!(false));
+    obj.insert("visibility".to_string(), serde_json::json!("list"));
+    obj.insert("web_search_tool_type".to_string(), serde_json::json!("text_and_image"));
     apply_reasoning_spec_to_entry(&mut entry, slug);
     entry
+}
+
+fn merge_with_official_entry(
+    existing: Option<serde_json::Value>,
+    official: &serde_json::Value,
+    display_name: &str,
+) -> Result<serde_json::Value, String> {
+    if !official.is_object() {
+        return Err("官方模型缓存条目结构异常，已拒绝覆盖".to_string());
+    }
+    let mut merged = official.clone();
+    let merged_obj = merged.as_object_mut().unwrap();
+
+    // 保留旧条目中官方元数据未包含的用户扩展字段，同时用官方条目刷新能力字段
+    if let Some(prev) = existing {
+        if !prev.is_object() {
+            return Err("模型目录条目结构异常，已拒绝覆盖".to_string());
+        }
+        if let Some(prev_obj) = prev.as_object() {
+            for (k, v) in prev_obj {
+                if !merged_obj.contains_key(k) {
+                    merged_obj.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+
+    merged_obj.insert(
+        "display_name".to_string(),
+        serde_json::Value::String(display_name.to_string()),
+    );
+    if merged_obj
+        .get("description")
+        .and_then(|v| v.as_str())
+        .is_none_or(|s| s.trim().is_empty())
+    {
+        merged_obj.insert(
+            "description".to_string(),
+            serde_json::Value::String(display_name.to_string()),
+        );
+    }
+
+    // 保障必填校验字段存在，并纠正 default_reasoning_summary=none 以免部分网关卡死；
+    // 完整保留官方的 supported_reasoning_levels 与 model_messages（含 persistent_turn_budget）
+    ensure_model_entry_validity(&mut merged);
+    Ok(merged)
+}
+
+fn heal_fallback_entry(
+    mut entry: serde_json::Value,
+    slug: &str,
+    display_name: &str,
+) -> Result<serde_json::Value, String> {
+    let Some(obj) = entry.as_object_mut() else {
+        return Err("模型目录条目结构异常，已拒绝覆盖".to_string());
+    };
+
+    let prev_dn = obj
+        .get("display_name")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let should_sync_desc = match obj.get("description").and_then(|v| v.as_str()) {
+        None => true,
+        Some(desc) => desc.trim().is_empty() || prev_dn.as_deref() == Some(desc),
+    };
+
+    obj.insert(
+        "display_name".to_string(),
+        serde_json::Value::String(display_name.to_string()),
+    );
+    if should_sync_desc {
+        obj.insert(
+            "description".to_string(),
+            serde_json::Value::String(display_name.to_string()),
+        );
+    }
+
+    let skeleton = create_model_entry(slug, display_name);
+    let skeleton_obj = skeleton.as_object().unwrap();
+
+    // 仅在缺失时补齐关键能力字段，不覆盖用户已自定义的 context_window 等参数
+    for key in [
+        "additional_speed_tiers",
+        "apply_patch_tool_type",
+        "context_window",
+        "effective_context_window_percent",
+        "max_context_window",
+        "multi_agent_reasoning_effort",
+        "multi_agent_version",
+        "node_repl_auto_review_required",
+        "service_tiers",
+        "supports_reasoning_effort_updates",
+        "tool_mode",
+    ] {
+        if !obj.contains_key(key) {
+            if let Some(val) = skeleton_obj.get(key) {
+                obj.insert(key.to_string(), val.clone());
+            }
+        }
+    }
+
+    if matches!(
+        obj.get("shell_type").and_then(|v| v.as_str()),
+        None | Some("shell_command")
+    ) {
+        obj.insert(
+            "shell_type".to_string(),
+            serde_json::Value::String("unified_exec".to_string()),
+        );
+    }
+
+    let tools = obj
+        .entry("experimental_supported_tools".to_string())
+        .or_insert_with(|| serde_json::json!([]));
+    if let Some(tool_arr) = tools.as_array_mut() {
+        for tool in ["clock", "multi_agent_v2_in_code_mode"] {
+            if !tool_arr.iter().any(|item| item.as_str() == Some(tool)) {
+                tool_arr.push(serde_json::Value::String(tool.to_string()));
+            }
+        }
+    }
+
+    ensure_model_entry_validity(&mut entry);
+    apply_reasoning_spec_to_entry(&mut entry, slug);
+    Ok(entry)
+}
+
+fn build_catalog_entry(
+    existing: Option<serde_json::Value>,
+    slug: &str,
+    display_name: &str,
+    official_models: &HashMap<String, serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    if let Some(official) = official_models.get(slug) {
+        return merge_with_official_entry(existing, official, display_name);
+    }
+    match existing {
+        Some(prev) => heal_fallback_entry(prev, slug, display_name),
+        None => Ok(create_model_entry(slug, display_name)),
+    }
 }
 
 /// 在专属模型目录 JSON 中为指定 slug 写入/更新/清除显示别名（display_name）
@@ -541,6 +824,16 @@ pub fn apply_display_name_to_catalog(
     catalog_content: Option<&str>,
     slug: &str,
     display_name: &str,
+) -> Result<Option<String>, String> {
+    apply_display_name_to_catalog_with_official(catalog_content, slug, display_name, &HashMap::new())
+}
+
+/// 带官方缓存基座的单个别名同步：命中官方缓存时克隆完整能力字段，否则使用升级后的兜底骨架
+pub fn apply_display_name_to_catalog_with_official(
+    catalog_content: Option<&str>,
+    slug: &str,
+    display_name: &str,
+    official_models: &HashMap<String, serde_json::Value>,
 ) -> Result<Option<String>, String> {
     let slug = slug.trim();
     if slug.is_empty() {
@@ -589,27 +882,21 @@ pub fn apply_display_name_to_catalog(
     if v.get("models").is_none() {
         v["models"] = serde_json::json!([]);
     }
+    let original_v = v.clone();
     let models = v["models"].as_array_mut().unwrap();
 
-    if let Some(entry) = models
-        .iter_mut()
-        .find(|e| e.get("slug").and_then(|s| s.as_str()) == Some(slug))
+    if let Some(idx) = models
+        .iter()
+        .position(|e| e.get("slug").and_then(|s| s.as_str()) == Some(slug))
     {
-        if !entry.is_object() {
-            return Err("模型目录条目结构异常，已拒绝覆盖".to_string());
-        }
-        let mut updated = entry.clone();
-        ensure_model_entry_validity(&mut updated);
-        apply_reasoning_spec_to_entry(&mut updated, slug);
-        updated["display_name"] = serde_json::Value::String(trimmed_dn.to_string());
-        updated["description"] = serde_json::Value::String(trimmed_dn.to_string());
-        if updated == *entry {
-            return Ok(None);
-        }
-        *entry = updated;
+        let existing = models[idx].clone();
+        models[idx] = build_catalog_entry(Some(existing), slug, trimmed_dn, official_models)?;
     } else {
-        let new_entry = create_model_entry(slug, trimmed_dn);
-        models.push(new_entry);
+        models.push(build_catalog_entry(None, slug, trimmed_dn, official_models)?);
+    }
+
+    if original_v == v && catalog_content.is_some() {
+        return Ok(None);
     }
 
     serde_json::to_string_pretty(&v)
@@ -623,6 +910,15 @@ pub fn apply_display_name_to_catalog(
 pub fn apply_model_aliases_to_catalog(
     catalog_content: Option<&str>,
     aliases: &[ModelAlias],
+) -> Result<Option<String>, String> {
+    apply_model_aliases_to_catalog_with_official(catalog_content, aliases, &HashMap::new())
+}
+
+/// 带官方缓存基座的多项别名整体同步：确保支持 `6.3-astra` 的 `persistent` 与 `ultra` 能力字段
+pub fn apply_model_aliases_to_catalog_with_official(
+    catalog_content: Option<&str>,
+    aliases: &[ModelAlias],
+    official_models: &HashMap<String, serde_json::Value>,
 ) -> Result<Option<String>, String> {
     let normalized = normalize_model_aliases(aliases);
 
@@ -652,8 +948,7 @@ pub fn apply_model_aliases_to_catalog(
             .map_err(|e| format!("序列化模型目录失败: {}", e));
     }
 
-    let mut by_slug: std::collections::HashMap<String, serde_json::Value> =
-        std::collections::HashMap::new();
+    let mut by_slug: HashMap<String, serde_json::Value> = HashMap::new();
     for entry in existing_models {
         if let Some(slug) = entry
             .get("slug")
@@ -667,18 +962,13 @@ pub fn apply_model_aliases_to_catalog(
 
     let mut new_models: Vec<serde_json::Value> = Vec::with_capacity(normalized.len());
     for alias in &normalized {
-        if let Some(mut entry) = by_slug.remove(&alias.slug) {
-            if !entry.is_object() {
-                return Err("模型目录条目结构异常，已拒绝覆盖".to_string());
-            }
-            ensure_model_entry_validity(&mut entry);
-            apply_reasoning_spec_to_entry(&mut entry, &alias.slug);
-            entry["display_name"] = serde_json::Value::String(alias.display_name.clone());
-            entry["description"] = serde_json::Value::String(alias.display_name.clone());
-            new_models.push(entry);
-        } else {
-            new_models.push(create_model_entry(&alias.slug, &alias.display_name));
-        }
+        let existing = by_slug.remove(&alias.slug);
+        new_models.push(build_catalog_entry(
+            existing,
+            &alias.slug,
+            &alias.display_name,
+            official_models,
+        )?);
     }
 
     v["models"] = serde_json::Value::Array(new_models);
@@ -694,6 +984,24 @@ pub fn apply_model_aliases_to_catalog(
     serde_json::to_string_pretty(&v)
         .map(Some)
         .map_err(|e| format!("序列化模型目录失败: {}", e))
+}
+
+/// 刷新存量自管模型目录的能力字段（保留全部原有 slug 与用户 display_name）
+pub fn refresh_existing_catalog_with_official(
+    catalog_content: &str,
+    official_models: &HashMap<String, serde_json::Value>,
+) -> Result<Option<String>, String> {
+    let aliases = parse_model_aliases_from_catalog(catalog_content);
+    if aliases.is_empty() {
+        // 校验 JSON 合法性，防止损坏文件被误当作空目录跳过
+        let v: serde_json::Value = serde_json::from_str(catalog_content)
+            .map_err(|e| format!("模型目录文件解析失败，已拒绝覆盖: {}", e))?;
+        if !v.is_object() {
+            return Err("模型目录文件结构异常（顶层非对象），已拒绝覆盖".to_string());
+        }
+        return Ok(None);
+    }
+    apply_model_aliases_to_catalog_with_official(Some(catalog_content), &aliases, official_models)
 }
 
 #[cfg(test)]
@@ -791,9 +1099,26 @@ mod tests {
         assert_eq!(models.len(), 1);
         assert_eq!(models[0]["slug"], "glm-5.3");
         assert_eq!(models[0]["display_name"], "GLM 5.3");
-        assert_eq!(models[0]["shell_type"], "shell_command");
+        assert_eq!(models[0]["shell_type"], "unified_exec");
+        assert_eq!(models[0]["multi_agent_reasoning_effort"], "xhigh");
         assert_eq!(models[0]["visibility"], "list");
         assert_eq!(models[0]["priority"], 10);
+        assert_eq!(models[0]["default_reasoning_summary"], "auto");
+
+        // gpt-6.3-astra 兜底条目应包含 ultra 与 persistent
+        let astra_content =
+            apply_display_name_to_catalog(None, "gpt-6.3-astra", "6.3 Astra")
+                .unwrap()
+                .expect("应生成 6.3-astra 目录内容");
+        let astra_v: serde_json::Value = serde_json::from_str(&astra_content).unwrap();
+        let efforts: Vec<&str> = astra_v["models"][0]["supported_reasoning_levels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["effort"].as_str())
+            .collect();
+        assert!(efforts.contains(&"ultra"));
+        assert!(efforts.contains(&"persistent"));
     }
 
     #[test]
@@ -879,15 +1204,20 @@ mod tests {
 
     #[test]
     fn test_apply_model_aliases_to_catalog_creates_complete_entries() {
-        let aliases = vec![alias("glm-5.3", "GLM 5.3"), alias("gpt-5.6-sol", "")];
+        let aliases = vec![
+            alias("glm-5.3", "GLM 5.3"),
+            alias("gpt-5.6-sol", ""),
+            alias("gpt-6.3-astra", "6.3 Astra"),
+        ];
         let result = apply_model_aliases_to_catalog(None, &aliases).unwrap();
         let content = result.expect("应生成新目录内容");
         let v: serde_json::Value = serde_json::from_str(&content).unwrap();
         let models = v["models"].as_array().unwrap();
-        assert_eq!(models.len(), 2);
+        assert_eq!(models.len(), 3);
         assert_eq!(models[0]["slug"], "glm-5.3");
         assert_eq!(models[0]["display_name"], "GLM 5.3");
-        assert_eq!(models[0]["shell_type"], "shell_command");
+        assert_eq!(models[0]["shell_type"], "unified_exec");
+        assert_eq!(models[0]["multi_agent_reasoning_effort"], "xhigh");
         assert_eq!(models[0]["visibility"], "list");
         assert_eq!(models[0]["base_instructions"], "");
         assert!(models[0].get("model_messages").is_some());
@@ -896,6 +1226,14 @@ mod tests {
         assert_eq!(models[1]["priority"], 10);
         assert_eq!(models[1]["base_instructions"], "");
         assert!(models[1].get("model_messages").is_some());
+        let astra_efforts: Vec<&str> = models[2]["supported_reasoning_levels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["effort"].as_str())
+            .collect();
+        assert!(astra_efforts.contains(&"ultra"));
+        assert!(astra_efforts.contains(&"persistent"));
     }
 
     #[test]
@@ -1125,12 +1463,27 @@ mod tests {
             &["low", "medium", "high", "xhigh"]
         );
 
-        // 未知模型兜底（完整列表）
+        // GPT-6.3 系列与 GPT-6.3 Astra（覆盖：含 ultra 与 persistent）
+        let spec = resolve_model_reasoning_spec("gpt-6.3-luna");
+        assert_eq!(spec.default_level, "medium");
+        assert_eq!(
+            spec.supported_levels,
+            &["low", "medium", "high", "xhigh", "max"]
+        );
+
+        let spec = resolve_model_reasoning_spec("gpt-6.3-astra");
+        assert_eq!(spec.default_level, "medium");
+        assert_eq!(
+            spec.supported_levels,
+            &["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+        );
+
+        // 未知模型兜底（完整列表，含 persistent）
         let spec = resolve_model_reasoning_spec("claude-3-7-sonnet");
         assert_eq!(spec.default_level, "medium");
         assert_eq!(
             spec.supported_levels,
-            &["low", "medium", "high", "xhigh", "max", "ultra"]
+            &["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
         );
 
         // 前缀与特殊格式（如 openai/gpt-5.6-sol:latest）
@@ -1233,5 +1586,218 @@ mod tests {
             .expect("应生成新目录内容");
         let v: serde_json::Value = serde_json::from_str(&content).unwrap();
         assert_eq!(v["models"][0]["default_reasoning_summary"], "auto");
+    }
+
+    #[test]
+    fn test_comment_out_managed_catalog_preserves_comments_sections_and_third_party() {
+        let codex_dir = PathBuf::from(if cfg!(windows) {
+            r"C:\Users\demo\.codex"
+        } else {
+            "/home/demo/.codex"
+        });
+        let abs_managed = codex_dir.join("ccm-model-catalog.json");
+
+        // 1. 仅注释顶层指向本工具自管文件的行（相对路径与绝对路径均支持）
+        let mut lines = vec![
+            "# 用户注释保留".to_string(),
+            "model = \"gpt-6.3-astra\"".to_string(),
+            "model_catalog_json = \"ccm-model-catalog.json\"".to_string(),
+            "[desktop]".to_string(),
+            "model_catalog_json = \"ccm-model-catalog.json\"".to_string(),
+        ];
+        assert!(comment_out_managed_model_catalog_json_in_lines(
+            &mut lines,
+            &codex_dir,
+            "ccm-model-catalog.json"
+        ));
+        assert_eq!(lines[0], "# 用户注释保留");
+        assert_eq!(lines[2], "# model_catalog_json = \"ccm-model-catalog.json\"");
+        assert_eq!(lines[4], "model_catalog_json = \"ccm-model-catalog.json\"");
+
+        // 2. 第三方目录文件绝不触碰
+        let mut third_party = vec![
+            "model_catalog_json = \"custom-user-catalog.json\"".to_string(),
+            "model = \"gpt-6.3-astra\"".to_string(),
+        ];
+        assert!(!comment_out_managed_model_catalog_json_in_lines(
+            &mut third_party,
+            &codex_dir,
+            "ccm-model-catalog.json"
+        ));
+        assert_eq!(
+            third_party[0],
+            "model_catalog_json = \"custom-user-catalog.json\""
+        );
+
+        // 3. 绝对路径指向自管文件时也应安全注释
+        let mut abs_lines = vec![format!(
+            "model_catalog_json = \"{}\"",
+            abs_managed.to_string_lossy().replace('\\', "/")
+        )];
+        assert!(comment_out_managed_model_catalog_json_in_lines(
+            &mut abs_lines,
+            &codex_dir,
+            "ccm-model-catalog.json"
+        ));
+        assert!(abs_lines[0].starts_with("# model_catalog_json = "));
+    }
+
+    #[test]
+    fn test_official_cache_cloning_and_stale_catalog_healing() {
+        let mut official = HashMap::new();
+        official.insert(
+            "gpt-6.3-astra".to_string(),
+            serde_json::json!({
+                "slug": "gpt-6.3-astra",
+                "display_name": "GPT-6.3-Astra",
+                "description": "Our most capable and intuitive model.",
+                "shell_type": "unified_exec",
+                "multi_agent_reasoning_effort": "xhigh",
+                "experimental_supported_tools": ["clock", "multi_agent_v2_in_code_mode"],
+                "supported_reasoning_levels": [
+                    { "effort": "low", "description": "Fast" },
+                    { "effort": "ultra", "description": "Auto delegation" },
+                    { "effort": "persistent", "description": "Keep working on long-running tasks" }
+                ],
+                "model_messages": {
+                    "persistent_turn_budget": { "budget_seconds": 86400 },
+                    "persistent_instructions": "stay persistent",
+                    "multi_agent": { "role": { "root": "r", "subagent": "s" }, "mode": null }
+                },
+                "service_tiers": [
+                    { "id": "priority", "name": "Fast", "description": "2x speed, increased usage" }
+                ]
+            }),
+        );
+        official.insert(
+            "gpt-6-sol".to_string(),
+            serde_json::json!({
+                "slug": "gpt-6-sol",
+                "display_name": "GPT-6 Sol",
+                "description": "Official without ultra",
+                "supported_reasoning_levels": [
+                    { "effort": "medium", "description": "Balanced" }
+                ]
+            }),
+        );
+
+        let stale = r#"{
+  "models": [
+    {
+      "slug": "gpt-6.3-astra",
+      "display_name": "6.3 Astra 自定义",
+      "shell_type": "shell_command",
+      "custom_user_note": "keep-me",
+      "supported_reasoning_levels": [
+        { "effort": "high", "description": "old" }
+      ]
+    },
+    {
+      "slug": "gpt-6-sol",
+      "display_name": "6 Sol",
+      "supported_reasoning_levels": [
+        { "effort": "medium", "description": "old" }
+      ]
+    },
+    {
+      "slug": "custom-model",
+      "display_name": "自定义",
+      "shell_type": "shell_command",
+      "experimental_supported_tools": [],
+      "supported_reasoning_levels": [
+        { "effort": "high", "description": "old" }
+      ]
+    }
+  ]
+}"#;
+
+        let refreshed = refresh_existing_catalog_with_official(stale, &official)
+            .unwrap()
+            .expect("存量目录应被自愈刷新");
+        let parsed: serde_json::Value = serde_json::from_str(&refreshed).unwrap();
+        let models = parsed["models"].as_array().unwrap();
+
+        // 1. gpt-6.3-astra：克隆官方完整字段（含 persistent/ultra/model_messages）并保留用户 display_name 与自定义扩展键
+        assert_eq!(models[0]["display_name"], "6.3 Astra 自定义");
+        assert_eq!(models[0]["description"], "Our most capable and intuitive model.");
+        assert_eq!(models[0]["custom_user_note"], "keep-me");
+        assert_eq!(models[0]["shell_type"], "unified_exec");
+        assert_eq!(
+            models[0]["model_messages"]["persistent_turn_budget"]["budget_seconds"],
+            86400
+        );
+        let astra_efforts: Vec<&str> = models[0]["supported_reasoning_levels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["effort"].as_str())
+            .collect();
+        assert!(astra_efforts.contains(&"ultra"));
+        assert!(astra_efforts.contains(&"persistent"));
+
+        // 2. gpt-6-sol：严格对齐官方能力，不强行注入 ultra/persistent
+        let sol_efforts: Vec<&str> = models[1]["supported_reasoning_levels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["effort"].as_str())
+            .collect();
+        assert_eq!(sol_efforts, vec!["medium"]);
+
+        // 3. 未知自定义模型：兜底补齐 ultra、persistent、unified_exec、multi_agent_reasoning_effort 与工具列表
+        assert_eq!(models[2]["shell_type"], "unified_exec");
+        assert_eq!(models[2]["multi_agent_reasoning_effort"], "xhigh");
+        let custom_efforts: Vec<&str> = models[2]["supported_reasoning_levels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["effort"].as_str())
+            .collect();
+        assert!(custom_efforts.contains(&"ultra"));
+        assert!(custom_efforts.contains(&"persistent"));
+        let custom_tools: Vec<&str> = models[2]["experimental_supported_tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i.as_str())
+            .collect();
+        assert!(custom_tools.contains(&"clock"));
+        assert!(custom_tools.contains(&"multi_agent_v2_in_code_mode"));
+
+        // 再次刷新幂等无变更
+        assert!(refresh_existing_catalog_with_official(&refreshed, &official)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn test_load_official_models_from_cache_priority() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join(".temp")
+            .join(format!(
+                "catalog-cache-test-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        fs::create_dir_all(&dir).unwrap();
+
+        fs::write(
+            dir.join("models_cache.json"),
+            r#"{ "models": [ { "slug": "gpt-6.3-astra", "display_name": "Primary Astra" } ] }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("models_cache.codex_work_desktop.json"),
+            r#"{ "models": [ { "slug": "gpt-6.3-astra", "display_name": "Fallback Astra" }, { "slug": "gpt-6-sol", "display_name": "Work Sol" } ] }"#,
+        )
+        .unwrap();
+
+        let loaded = load_official_models_from_cache(&dir);
+        assert_eq!(loaded["gpt-6.3-astra"]["display_name"], "Primary Astra");
+        assert_eq!(loaded["gpt-6-sol"]["display_name"], "Work Sol");
     }
 }
