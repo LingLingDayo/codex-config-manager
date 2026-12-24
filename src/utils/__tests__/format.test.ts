@@ -12,6 +12,7 @@ import {
   parseContextLimitInput,
   formatOptionalPositiveInt,
   calcDefaultAutoCompactTokenLimit,
+  formatErrorMessage,
 } from '../format';
 
 describe('format utils', () => {
@@ -165,6 +166,15 @@ describe('format utils', () => {
       expect(calcDefaultAutoCompactTokenLimit(500000)).toBe(450000);
       expect(calcDefaultAutoCompactTokenLimit(1000000)).toBe(900000);
       expect(calcDefaultAutoCompactTokenLimit(1)).toBe(1);
+    });
+  });
+
+  describe('formatErrorMessage', () => {
+    it('清理字符串错误前缀并回退非可读对象', () => {
+      expect(formatErrorMessage('Error: 保存失败', '默认错误')).toBe('保存失败');
+      expect(formatErrorMessage(new Error('网络断开'), '默认错误')).toBe('网络断开');
+      expect(formatErrorMessage({ code: 500 }, '默认错误')).toBe('默认错误');
+      expect(formatErrorMessage('   ', '默认错误')).toBe('默认错误');
     });
   });
 });

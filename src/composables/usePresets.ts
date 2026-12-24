@@ -1,13 +1,23 @@
 import { ref } from 'vue';
 import type { PresetConfig, PresetFormData } from '../types/config';
-import { migrateLegacyDisplayName, normalizeModelAliases } from '../utils/modelAliases';
+import {
+  cloneModelAliases,
+  migrateLegacyDisplayName,
+  normalizeModelAliases,
+} from '../utils/modelAliases';
 import {
   DEFAULT_STATION_NAME,
   DEFAULT_STATION_URL,
+  formatErrorMessage,
   isDefaultStation,
   normalizePositiveInt,
 } from '../utils/format';
-import { invokeCommand, readLocalJson, writeLocalJson } from '../utils/hybridStorage';
+import {
+  invokeCommand,
+  isTauriEnv,
+  readLocalJson,
+  writeLocalJson,
+} from '../utils/hybridStorage';
 import { isPresetActive } from '../utils/preset';
 import { useToast } from './useToast';
 import { useConfirm } from './useConfirm';
@@ -32,6 +42,13 @@ export const DEFAULT_PRESETS: PresetConfig[] = [
   },
 ];
 
+function cloneDefaultPresets(): PresetConfig[] {
+  return DEFAULT_PRESETS.map((preset) => ({
+    ...preset,
+    model_aliases: cloneModelAliases(preset.model_aliases),
+  }));
+}
+
 const presets = ref<PresetConfig[]>([]);
 const isPresetsLoading = ref<boolean>(false);
 
@@ -54,43 +71,53 @@ export function usePresets() {
   };
 
   /**
+   * 持久化保存预设列表；后端失败时不覆盖内存状态与本地缓存
+   */
+  const persistPresets = async (newList: PresetConfig[]): Promise<boolean> => {
+    try {
+      if (isTauriEnv()) {
+        await invokeCommand('save_presets', { presets: newList });
+      }
+      presets.value = newList;
+      writeLocalJson(PRESETS_STORAGE_KEY, newList);
+      return true;
+    } catch (e) {
+      console.error('保存预设到后端失败:', e);
+      showToast(formatErrorMessage(e, '保存预设失败，请重试'), 'error');
+      return false;
+    }
+  };
+
+  /**
    * 从后端/本地存储加载预设
    */
   const loadPresets = async () => {
     isPresetsLoading.value = true;
     try {
-      const backendPresets = await invokeCommand<PresetConfig[]>('get_presets');
-      if (Array.isArray(backendPresets)) {
-        presets.value = normalizePresetList(backendPresets);
+      if (isTauriEnv()) {
+        const backendPresets = await invokeCommand<PresetConfig[]>('get_presets');
+        if (Array.isArray(backendPresets)) {
+          presets.value = normalizePresetList(backendPresets);
+        } else {
+          const localData = readLocalJson<PresetConfig[]>(PRESETS_STORAGE_KEY);
+          if (localData) {
+            presets.value = normalizePresetList(localData);
+            await invokeCommand('save_presets', { presets: presets.value }).catch(() => {});
+          } else {
+            const defaults = cloneDefaultPresets();
+            await persistPresets(defaults);
+          }
+        }
       } else {
         const localData = readLocalJson<PresetConfig[]>(PRESETS_STORAGE_KEY);
-        if (localData) {
-          presets.value = normalizePresetList(localData);
-          await invokeCommand('save_presets', { presets: presets.value }).catch(() => {});
-        } else {
-          presets.value = DEFAULT_PRESETS;
-          await persistPresets(DEFAULT_PRESETS);
-        }
+        presets.value = localData ? normalizePresetList(localData) : cloneDefaultPresets();
       }
     } catch (e) {
       console.warn('从后端读取预设失败，尝试从本地缓存读取', e);
       const localData = readLocalJson<PresetConfig[]>(PRESETS_STORAGE_KEY);
-      presets.value = localData ? normalizePresetList(localData) : DEFAULT_PRESETS;
+      presets.value = localData ? normalizePresetList(localData) : cloneDefaultPresets();
     } finally {
       isPresetsLoading.value = false;
-    }
-  };
-
-  /**
-   * 持久化保存预设列表
-   */
-  const persistPresets = async (newList: PresetConfig[]) => {
-    presets.value = newList;
-    writeLocalJson(PRESETS_STORAGE_KEY, newList);
-    try {
-      await invokeCommand('save_presets', { presets: newList });
-    } catch (e) {
-      console.error('保存预设到后端失败:', e);
     }
   };
 
@@ -132,6 +159,7 @@ export function usePresets() {
     }
 
     const currentList = [...presets.value];
+    let toastMessage = '';
     if (data.id) {
       const index = currentList.findIndex((p) => p.id === data.id);
       if (index !== -1) {
@@ -165,7 +193,7 @@ export function usePresets() {
               : normalizePositiveInt(currentList[index].model_auto_compact_token_limit),
           updated_at: Date.now(),
         };
-        showToast(`配置「${name}」已更新！`);
+        toastMessage = `配置「${name}」已更新！`;
       }
     } else {
       const newPreset: PresetConfig = {
@@ -184,11 +212,14 @@ export function usePresets() {
         updated_at: Date.now(),
       };
       currentList.unshift(newPreset);
-      showToast(`已添加新配置「${name}」！`);
+      toastMessage = `已添加新配置「${name}」！`;
     }
 
-    await persistPresets(currentList);
-    return true;
+    const persisted = await persistPresets(currentList);
+    if (persisted && toastMessage) {
+      showToast(toastMessage);
+    }
+    return persisted;
   };
 
   /**
@@ -206,9 +237,11 @@ export function usePresets() {
     if (!confirmed) return false;
 
     const newList = presets.value.filter((p) => p.id !== preset.id);
-    await persistPresets(newList);
-    showToast(`已删除预设「${preset.name}」`);
-    return true;
+    const persisted = await persistPresets(newList);
+    if (persisted) {
+      showToast(`已删除预设「${preset.name}」`);
+    }
+    return persisted;
   };
 
   /**
@@ -229,8 +262,7 @@ export function usePresets() {
     const [movedItem] = currentList.splice(fromIndex, 1);
     currentList.splice(toIndex, 0, movedItem);
 
-    await persistPresets(currentList);
-    return true;
+    return await persistPresets(currentList);
   };
 
   return {

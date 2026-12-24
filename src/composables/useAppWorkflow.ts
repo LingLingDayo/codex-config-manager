@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue';
+import { computed, getCurrentScope, onScopeDispose, ref } from 'vue';
 import type { ConfigFormPayload, PresetConfig, PresetFormData } from '../types/config';
 import { cloneModelAliases, migrateLegacyDisplayName } from '../utils/modelAliases';
 import {
@@ -8,17 +8,27 @@ import {
   normalizePositiveInt,
 } from '../utils/format';
 import { matchesPresetIdentity } from '../utils/preset';
-import { useCodexConfig } from './useCodexConfig';
+import { isConfigDirty, useCodexConfig } from './useCodexConfig';
 import { useConfirm } from './useConfirm';
 import { usePresets } from './usePresets';
-import { useSettings } from './useSettings';
+import { onSettingsSaved, useSettings } from './useSettings';
 import { useToast } from './useToast';
+
+export { isConfigDirty };
 
 export function useAppWorkflow() {
   const { currentConfig, isLoading, loadConfig, saveConfig, restoreDefault } = useCodexConfig();
   const { presets, loadPresets, saveOrUpdatePreset, deletePreset, isPresetActive, reorderPresets } =
     usePresets();
-  const { settings, detectedPath, detectPath, isLaunching, launchApp, loadSettings } = useSettings();
+  const {
+    settings,
+    detectedPath,
+    detectPath,
+    isLaunching,
+    launchApp,
+    loadSettings,
+    saveSettings,
+  } = useSettings();
   const { showToast } = useToast();
   const { showConfirm } = useConfirm();
 
@@ -28,21 +38,49 @@ export function useAppWorkflow() {
   const modalTitle = ref<string>('新增中转站配置');
   const modalInitialData = ref<PresetFormData | null>(null);
 
+  const useModelCatalogOverride = computed(() => settings.value.use_model_catalog_override);
+
+  // 切换模型列表覆盖设置成功后，立即重新拉取生效配置以保持界面状态与磁盘一致
+  const unsubscribeSettings = onSettingsSaved(async (updated, previous) => {
+    if (updated.use_model_catalog_override !== previous.use_model_catalog_override) {
+      await loadConfig();
+    }
+  });
+  if (getCurrentScope()) {
+    onScopeDispose(unsubscribeSettings);
+  }
+
   const activePreset = computed(() => {
-    return presets.value.find((p) => isPresetActive(p, currentConfig));
+    return presets.value.find((p) =>
+      isPresetActive(p, currentConfig, {
+        compareAliases: useModelCatalogOverride.value,
+      })
+    );
   });
 
-  const toSavePayload = (data: ConfigFormPayload) => ({
-    model: data.model,
-    modelReasoningEffort: data.modelReasoningEffort,
-    modelDisplayName: data.modelDisplayName,
-    modelAliases: data.modelAliases,
-    modelContextWindow: data.modelContextWindow,
-    modelAutoCompactTokenLimit: data.modelAutoCompactTokenLimit,
-  });
+  const toSavePayload = (data: ConfigFormPayload) => {
+    const base = {
+      model: data.model,
+      modelReasoningEffort: data.modelReasoningEffort,
+      modelContextWindow: data.modelContextWindow,
+      modelAutoCompactTokenLimit: data.modelAutoCompactTokenLimit,
+    };
+    if (!useModelCatalogOverride.value) {
+      return base;
+    }
+    return {
+      ...base,
+      modelDisplayName: data.modelDisplayName,
+      modelAliases: data.modelAliases,
+    };
+  };
 
   const handleSaveCurrentConfig = (data: ConfigFormPayload) => {
     return saveConfig(data.key, data.providerUrl, toSavePayload(data));
+  };
+
+  const handleToggleModelCatalogOverride = (enabled: boolean) => {
+    return saveSettings({ use_model_catalog_override: enabled });
   };
 
   const applyPreset = async (preset: PresetConfig, closeModal: boolean) => {
@@ -51,22 +89,29 @@ export function useAppWorkflow() {
       handleEditPreset(preset);
       return;
     }
-    const success = await saveConfig(preset.key, preset.provider_url, {
-      model: preset.model ?? '',
-      modelReasoningEffort: preset.model_reasoning_effort ?? '',
-      modelAliases: migrateLegacyDisplayName(
-        preset.model_aliases,
-        preset.model,
-        preset.model_display_name
-      ),
-      modelContextWindow: normalizePositiveInt(preset.model_context_window),
-      modelAutoCompactTokenLimit: normalizePositiveInt(preset.model_auto_compact_token_limit),
-    });
+    const success = await saveConfig(
+      preset.key,
+      preset.provider_url,
+      {
+        model: preset.model ?? '',
+        modelReasoningEffort: preset.model_reasoning_effort ?? '',
+        modelAliases: useModelCatalogOverride.value
+          ? migrateLegacyDisplayName(
+              preset.model_aliases,
+              preset.model,
+              preset.model_display_name
+            )
+          : undefined,
+        modelContextWindow: normalizePositiveInt(preset.model_context_window),
+        modelAutoCompactTokenLimit: normalizePositiveInt(preset.model_auto_compact_token_limit),
+      },
+      { silent: true }
+    );
     if (success) {
       if (closeModal) {
         isPresetListModalVisible.value = false;
       }
-      showToast(`已快捷切换至「${preset.name}」并生效，请重新打开 Codex`);
+      showToast(`已切换至「${preset.name}」，点击「启动 Codex」或重启客户端后生效`);
     }
   };
 
@@ -77,7 +122,7 @@ export function useAppWorkflow() {
   const handleRestoreDefault = async () => {
     const confirmed = await showConfirm({
       title: '恢复官方默认配置',
-      message: '确定要恢复为 Codex 官方默认设置吗？',
+      message: '确定要恢复为 Codex 官方默认配置吗？',
       detail: '当前的自定义中转站地址和 API Key 将被清除，恢复后将变成使用账号登录。',
       type: 'warning',
       confirmText: '恢复默认',
@@ -95,11 +140,10 @@ export function useAppWorkflow() {
       settings.value.codex_path?.trim() || detectedPath.value || (await detectPath());
 
     if (!targetPath) {
-      showToast('未检测到 Codex 安装路径，请前往设置中进行配置', 'warning');
       const confirmed = await showConfirm({
         title: '未检测到应用路径',
         message: '未检测到 Codex 安装路径，请前往设置中进行配置',
-        detail: '未能自动检测到 ChatGPT / Codex 安装位置。是否前往系统设置配置应用路径？',
+        detail: '未能自动检测到 ChatGPT / Codex 安装位置。是否前往系统设置选择应用路径？',
         type: 'warning',
         confirmText: '前往设置',
         cancelText: '取消',
@@ -136,6 +180,7 @@ export function useAppWorkflow() {
       return;
     }
 
+    const overrideEnabled = useModelCatalogOverride.value;
     const matched = presets.value.find((p) =>
       matchesPresetIdentity(p, data.key, data.providerUrl)
     );
@@ -154,7 +199,7 @@ export function useAppWorkflow() {
             ? data.modelReasoningEffort
             : matched.model_reasoning_effort,
         model_aliases:
-          data.modelAliases !== undefined
+          overrideEnabled && data.modelAliases !== undefined
             ? cloneModelAliases(data.modelAliases)
             : migrateLegacyDisplayName(
                 matched.model_aliases,
@@ -239,6 +284,8 @@ export function useAppWorkflow() {
     currentConfig,
     isLoading,
     presets,
+    settings,
+    useModelCatalogOverride,
     isLaunching,
     activePreset,
     isSettingsModalVisible,
@@ -246,7 +293,9 @@ export function useAppWorkflow() {
     isModalVisible,
     modalTitle,
     modalInitialData,
+    isConfigDirty,
     handleSaveCurrentConfig,
+    handleToggleModelCatalogOverride,
     handleSelectPreset,
     handleApplyPreset,
     handleRestoreDefault,

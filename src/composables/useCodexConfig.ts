@@ -1,7 +1,12 @@
 import { reactive, ref } from 'vue';
-import type { CodexConfig, SaveConfigPayload } from '../types/config';
-import { normalizePositiveInt, normalizeUrl } from '../utils/format';
-import { cloneModelAliases, migrateLegacyDisplayName, normalizeModelAliases } from '../utils/modelAliases';
+import type { CodexConfig, ConfigFormPayload, SaveConfigPayload } from '../types/config';
+import { formatErrorMessage, normalizePositiveInt, normalizeUrl } from '../utils/format';
+import {
+  cloneModelAliases,
+  migrateLegacyDisplayName,
+  modelAliasesEqual,
+  normalizeModelAliases,
+} from '../utils/modelAliases';
 import {
   invokeCommand,
   isTauriEnv,
@@ -12,6 +17,42 @@ import {
 import { useToast } from './useToast';
 
 const CODEX_CONFIG_STORAGE_KEY = 'codex_current_config';
+
+export function isConfigDirty(
+  form: ConfigFormPayload,
+  persisted: CodexConfig,
+  options?: { compareAliases?: boolean }
+): boolean {
+  if (form.key.trim() !== (persisted.key || '').trim()) return true;
+  if (normalizeUrl(form.providerUrl) !== normalizeUrl(persisted.provider_url || '')) return true;
+  if ((form.model ?? '').trim() !== (persisted.model || '').trim()) return true;
+  if (
+    (form.modelReasoningEffort ?? '').trim() !==
+    (persisted.model_reasoning_effort || '').trim()
+  ) {
+    return true;
+  }
+  if (
+    form.modelContextWindow !== undefined &&
+    normalizePositiveInt(form.modelContextWindow) !==
+      normalizePositiveInt(persisted.model_context_window)
+  ) {
+    return true;
+  }
+  if (
+    form.modelAutoCompactTokenLimit !== undefined &&
+    normalizePositiveInt(form.modelAutoCompactTokenLimit) !==
+      normalizePositiveInt(persisted.model_auto_compact_token_limit)
+  ) {
+    return true;
+  }
+  if (options?.compareAliases) {
+    const left = normalizeModelAliases(form.modelAliases);
+    const right = normalizeModelAliases(persisted.model_aliases);
+    if (!modelAliasesEqual(left, right)) return true;
+  }
+  return false;
+}
 
 function createEmptyConfig(): CodexConfig {
   return {
@@ -200,11 +241,11 @@ export function useCodexConfig() {
 
       writeLocalJson(CODEX_CONFIG_STORAGE_KEY, currentConfig);
       if (!options?.silent) {
-        showToast('配置保存成功，请重启 Codex 以使用新配置');
+        showToast('配置已保存，点击「启动 Codex」或重启客户端后生效');
       }
       return true;
     } catch (err) {
-      showToast(`保存失败: ${err}`, 'error');
+      showToast(formatErrorMessage(err, '保存失败，请稍后重试'), 'error');
       return false;
     }
   };
@@ -220,6 +261,10 @@ export function useCodexConfig() {
       }
 
       currentConfig.model = trimmedModel;
+      const activeAlias = currentConfig.model_aliases?.find(
+        (item) => item.slug === trimmedModel
+      );
+      currentConfig.model_display_name = activeAlias?.display_name || '';
       writeLocalJson(CODEX_CONFIG_STORAGE_KEY, currentConfig);
 
       if (trimmedModel) {
@@ -229,7 +274,7 @@ export function useCodexConfig() {
       }
       return true;
     } catch (err) {
-      showToast(`保存模型设置失败: ${err}`, 'error');
+      showToast(formatErrorMessage(err, '保存模型配置失败，请重试'), 'error');
       return false;
     }
   };
@@ -254,7 +299,7 @@ export function useCodexConfig() {
       }
       return true;
     } catch (err) {
-      showToast(`保存思考强度失败: ${err}`, 'error');
+      showToast(formatErrorMessage(err, '保存思考强度失败，请重试'), 'error');
       return false;
     }
   };
@@ -272,7 +317,7 @@ export function useCodexConfig() {
       showToast('已成功恢复默认（已移除 API 登录与自定义模型）');
       return true;
     } catch (err) {
-      showToast(`恢复默认失败: ${err}`, 'error');
+      showToast(formatErrorMessage(err, '恢复默认失败，请重试'), 'error');
       return false;
     }
   };

@@ -21,12 +21,19 @@ describe('modelReasoning utility', () => {
       expect(mapReasoningLevelsToOptions(undefined)).toEqual(REASONING_EFFORT_OPTIONS);
     });
 
-    it('根据传入的 levels 数组正确映射为对应选项对象', () => {
-      const options = mapReasoningLevelsToOptions(['low', 'high', 'max']);
-      expect(options.map((o) => o.value)).toEqual(['low', 'high', 'max']);
+    it('根据传入的 levels 数组正确映射为对应选项对象（含 ultra 与 persistent）', () => {
+      const options = mapReasoningLevelsToOptions(['low', 'high', 'max', 'ultra', 'persistent']);
+      expect(options.map((o) => o.value)).toEqual(['low', 'high', 'max', 'ultra', 'persistent']);
       expect(options[0].label).toBe('low');
       expect(options[1].label).toBe('high');
       expect(options[2].label).toBe('max');
+      expect(options[3].label).toBe('ultra');
+      expect(options[4].label).toBe('persistent');
+    });
+
+    it('DEFAULT_REASONING_SPEC 应包含 ultra 与 persistent 档位', () => {
+      expect(DEFAULT_REASONING_SPEC.supported_levels).toContain('ultra');
+      expect(DEFAULT_REASONING_SPEC.supported_levels).toContain('persistent');
     });
 
     it('过滤无效档位并在全无效时回退为默认列表', () => {

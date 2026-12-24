@@ -2,8 +2,16 @@ import { normalizeUrl } from './format';
 import { invokeCommand, isTauriEnv } from './hybridStorage';
 
 const MODEL_FETCH_CACHE_TTL_MS = 60_000;
-let modelFetchCache: { key: string; url: string; models: string[]; expireAt: number } | null =
-  null;
+
+interface ModelCacheEntry {
+  models: string[];
+  expireAt: number;
+}
+
+export interface FetchProviderModelsOptions {
+  timeoutMs?: number;
+  forceRefresh?: boolean;
+}
 
 interface ModelFetchTransport {
   status: number;
@@ -16,8 +24,18 @@ interface ModelFetchResponse {
   body: string;
 }
 
+const modelFetchCache = new Map<string, ModelCacheEntry>();
+const inFlightRequests = new Map<string, Promise<string[]>>();
+let cacheEpoch = 0;
+
+function buildCacheKey(endpoint: string, apiKey: string): string {
+  return `${apiKey}::${endpoint}`;
+}
+
 export function clearModelFetchCache() {
-  modelFetchCache = null;
+  cacheEpoch += 1;
+  modelFetchCache.clear();
+  inFlightRequests.clear();
 }
 
 /**
@@ -152,8 +170,15 @@ function parseJsonBody(body: string): any {
 export async function fetchProviderModels(
   providerUrl: string,
   apiKey: string,
-  timeoutMs = 10000
+  timeoutMsOrOptions: number | FetchProviderModelsOptions = 10000
 ): Promise<string[]> {
+  const options: FetchProviderModelsOptions =
+    typeof timeoutMsOrOptions === 'number'
+      ? { timeoutMs: timeoutMsOrOptions }
+      : timeoutMsOrOptions;
+  const timeoutMs = options.timeoutMs ?? 10000;
+  const forceRefresh = options.forceRefresh ?? false;
+
   const trimmedUrl = providerUrl?.trim() || '';
   const trimmedKey = apiKey?.trim() || '';
 
@@ -167,76 +192,96 @@ export async function fetchProviderModels(
     throw new Error('请先配置地址');
   }
 
-  if (
-    modelFetchCache &&
-    modelFetchCache.key === trimmedKey &&
-    modelFetchCache.url === trimmedUrl &&
-    modelFetchCache.expireAt > Date.now()
-  ) {
-    return [...modelFetchCache.models];
+  const endpoint = buildModelsUrl(trimmedUrl);
+  const cacheKey = buildCacheKey(endpoint, trimmedKey);
+
+  if (!forceRefresh) {
+    const cached = modelFetchCache.get(cacheKey);
+    if (cached && cached.expireAt > Date.now()) {
+      return [...cached.models];
+    }
+    const pending = inFlightRequests.get(cacheKey);
+    if (pending) {
+      return pending.then((models) => [...models]);
+    }
   }
 
-  const endpoint = buildModelsUrl(trimmedUrl);
-  let response: ModelFetchResponse;
+  const requestEpoch = cacheEpoch;
+  const requestPromise = (async () => {
+    let response: ModelFetchResponse;
+
+    try {
+      response = await requestModels(endpoint, trimmedKey, timeoutMs);
+    } catch (err: any) {
+      throw normalizeTransportError(err);
+    }
+
+    // 针对某些特殊接口降级重试：如果 /v1/models 404，尝试 /models
+    if (response.status === 404 && endpoint.endsWith('/v1/models')) {
+      const baseWithoutV1 = endpoint.replace(/\/v1\/models$/, '');
+      try {
+        const fallback = await requestModels(
+          `${baseWithoutV1}/models`,
+          trimmedKey,
+          Math.min(timeoutMs, 5000)
+        );
+        if (fallback.ok) {
+          response = fallback;
+        }
+      } catch {
+        // 忽略 fallback 错误，让下方的错误处理统一处理
+      }
+    }
+
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        throw new Error('API Key 无效或未授权');
+      }
+      if (response.status === 404) {
+        throw new Error('未找到模型接口 (/v1/models)');
+      }
+
+      const errJson = parseJsonBody(response.body);
+      const errorDetail = errJson?.error?.message || errJson?.message || '';
+
+      throw new Error(
+        errorDetail
+          ? `获取模型列表失败: ${errorDetail}`
+          : `获取模型列表失败 (HTTP ${response.status})`
+      );
+    }
+
+    const json = parseJsonBody(response.body);
+    if (json === undefined) {
+      throw new Error('获取模型列表失败: 响应不是有效的 JSON');
+    }
+
+    const models = parseModelList(json);
+
+    if (models.length === 0 && json?.error?.message) {
+      throw new Error(json.error.message);
+    }
+
+    if (requestEpoch === cacheEpoch) {
+      modelFetchCache.set(cacheKey, {
+        models,
+        expireAt: Date.now() + MODEL_FETCH_CACHE_TTL_MS,
+      });
+    }
+
+    return models;
+  })();
+
+  if (!forceRefresh) {
+    inFlightRequests.set(cacheKey, requestPromise);
+  }
 
   try {
-    response = await requestModels(endpoint, trimmedKey, timeoutMs);
-  } catch (err: any) {
-    throw normalizeTransportError(err);
-  }
-
-  // 针对某些特殊接口降级重试：如果 /v1/models 404，尝试 /models
-  if (response.status === 404 && endpoint.endsWith('/v1/models')) {
-    const baseWithoutV1 = endpoint.replace(/\/v1\/models$/, '');
-    try {
-      const fallback = await requestModels(
-        `${baseWithoutV1}/models`,
-        trimmedKey,
-        Math.min(timeoutMs, 5000)
-      );
-      if (fallback.ok) {
-        response = fallback;
-      }
-    } catch {
-      // 忽略 fallback 错误，让下方的错误处理统一处理
+    const models = await requestPromise;
+    return [...models];
+  } finally {
+    if (inFlightRequests.get(cacheKey) === requestPromise) {
+      inFlightRequests.delete(cacheKey);
     }
   }
-
-  if (!response.ok) {
-    if (response.status === 401 || response.status === 403) {
-      throw new Error('API Key 无效或未授权');
-    }
-    if (response.status === 404) {
-      throw new Error('未找到模型接口 (/v1/models)');
-    }
-
-    const errJson = parseJsonBody(response.body);
-    const errorDetail = errJson?.error?.message || errJson?.message || '';
-
-    throw new Error(
-      errorDetail
-        ? `获取模型列表失败: ${errorDetail}`
-        : `获取模型列表失败 (HTTP ${response.status})`
-    );
-  }
-
-  const json = parseJsonBody(response.body);
-  if (json === undefined) {
-    throw new Error('获取模型列表失败: 响应不是有效的 JSON');
-  }
-
-  const models = parseModelList(json);
-
-  if (models.length === 0 && json?.error?.message) {
-    throw new Error(json.error.message);
-  }
-
-  modelFetchCache = {
-    key: trimmedKey,
-    url: trimmedUrl,
-    models,
-    expireAt: Date.now() + MODEL_FETCH_CACHE_TTL_MS,
-  };
-
-  return models;
 }

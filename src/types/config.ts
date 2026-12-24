@@ -80,6 +80,7 @@ export const REASONING_EFFORT_OPTIONS = [
   { label: 'xhigh', value: 'xhigh', description: '极高思考强度 (超长推理)' },
   { label: 'max', value: 'max', description: '最大思考强度 (极限推理)' },
   { label: 'ultra', value: 'ultra', description: '极致思考强度 (自动委派)' },
+  { label: 'persistent', value: 'persistent', description: '持续模式 (长任务持续推进)' },
 ];
 
 export const CONTEXT_WINDOW_OPTIONS = [

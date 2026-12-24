@@ -1,6 +1,12 @@
 import { ref } from 'vue';
 import type { AppSettings, LaunchResult } from '../types/settings';
-import { invokeCommand, readLocalJson, writeLocalJson } from '../utils/hybridStorage';
+import { formatErrorMessage } from '../utils/format';
+import {
+  invokeCommand,
+  isTauriEnv,
+  readLocalJson,
+  writeLocalJson,
+} from '../utils/hybridStorage';
 import { useToast } from './useToast';
 
 const SETTINGS_STORAGE_KEY = 'codex_app_settings';
@@ -9,7 +15,13 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   codex_path: '',
   launch_kill_previous: true,
   show_provider_presets: true,
+  use_model_catalog_override: false,
 };
+
+export type SettingsSavedListener = (
+  updated: AppSettings,
+  previous: AppSettings
+) => void | Promise<void>;
 
 // 模块级单例状态，确保全局设置在不同组件间保持一致与响应式同步
 const settings = ref<AppSettings>({ ...DEFAULT_APP_SETTINGS });
@@ -17,6 +29,25 @@ const isLoading = ref<boolean>(false);
 const isSaving = ref<boolean>(false);
 const isLaunching = ref<boolean>(false);
 const detectedPath = ref<string | null>(null);
+const settingsSavedListeners = new Set<SettingsSavedListener>();
+
+function mergeSettings(raw?: Partial<AppSettings> | null): AppSettings {
+  return {
+    ...DEFAULT_APP_SETTINGS,
+    ...raw,
+    use_model_catalog_override: Boolean(raw?.use_model_catalog_override),
+  };
+}
+
+/**
+ * 订阅设置成功落盘后的变化，返回取消订阅函数
+ */
+export function onSettingsSaved(listener: SettingsSavedListener): () => void {
+  settingsSavedListeners.add(listener);
+  return () => {
+    settingsSavedListeners.delete(listener);
+  };
+}
 
 /**
  * 重置设置状态（供单元测试使用）
@@ -27,6 +58,7 @@ export const resetSettingsState = () => {
   isSaving.value = false;
   isLaunching.value = false;
   detectedPath.value = null;
+  settingsSavedListeners.clear();
 };
 
 export function useSettings() {
@@ -38,53 +70,63 @@ export function useSettings() {
   const loadSettings = async () => {
     isLoading.value = true;
     try {
-      // 1. 尝试从 Rust 后端读取设置
-      const backendSettings = await invokeCommand<AppSettings>('get_app_settings');
-      if (backendSettings) {
-        settings.value = {
-          ...DEFAULT_APP_SETTINGS,
-          ...backendSettings,
-        };
+      if (isTauriEnv()) {
+        const backendSettings = await invokeCommand<AppSettings>('get_app_settings');
+        if (backendSettings) {
+          settings.value = mergeSettings(backendSettings);
+        } else {
+          const cached = readLocalJson<Partial<AppSettings>>(SETTINGS_STORAGE_KEY);
+          settings.value = mergeSettings(cached);
+        }
       } else {
         const cached = readLocalJson<Partial<AppSettings>>(SETTINGS_STORAGE_KEY);
-        if (cached) {
-          settings.value = { ...DEFAULT_APP_SETTINGS, ...cached };
-        }
+        settings.value = mergeSettings(cached);
       }
     } catch (e) {
       console.warn('从后端加载设置失败，降级使用本地存储', e);
       const cached = readLocalJson<Partial<AppSettings>>(SETTINGS_STORAGE_KEY);
-      settings.value = cached
-        ? { ...DEFAULT_APP_SETTINGS, ...cached }
-        : { ...DEFAULT_APP_SETTINGS };
+      settings.value = mergeSettings(cached);
     } finally {
       isLoading.value = false;
     }
 
-    await detectPath().catch(() => {});
+    if (isTauriEnv()) {
+      await detectPath().catch(() => {});
+    } else {
+      detectedPath.value = null;
+    }
   };
 
   /**
-   * 保存设置
+   * 保存设置；后端写入失败时保持原状态不变，避免界面与磁盘不一致
    */
   const saveSettings = async (partial: Partial<AppSettings>): Promise<boolean> => {
     isSaving.value = true;
-    const updated: AppSettings = {
-      ...settings.value,
+    const previous: AppSettings = { ...settings.value };
+    const updated: AppSettings = mergeSettings({
+      ...previous,
       ...partial,
-    };
+    });
 
     try {
-      await invokeCommand('save_app_settings', { settings: updated });
+      if (isTauriEnv()) {
+        await invokeCommand('save_app_settings', { settings: updated });
+      }
       settings.value = updated;
       writeLocalJson(SETTINGS_STORAGE_KEY, updated);
+      await Promise.all(
+        Array.from(settingsSavedListeners).map(async (listener) => {
+          try {
+            await listener(updated, previous);
+          } catch (err) {
+            console.warn('设置保存回调执行失败', err);
+          }
+        })
+      );
       return true;
     } catch (e) {
       console.error('保存设置失败', e);
-      // 即使后端保存失败，也缓存到本地并更新前端响应式
-      settings.value = updated;
-      writeLocalJson(SETTINGS_STORAGE_KEY, updated);
-      showToast('设置已保存到本地缓存', 'warning');
+      showToast(formatErrorMessage(e, '保存设置失败，请重试'), 'error');
       return false;
     } finally {
       isSaving.value = false;
@@ -95,17 +137,23 @@ export function useSettings() {
    * 调起系统文件选择器选择路径
    */
   const pickPath = async (): Promise<string | null> => {
+    if (!isTauriEnv()) {
+      showToast('当前浏览器预览模式不支持调用系统文件选择器', 'warning');
+      return null;
+    }
     try {
       const selected = await invokeCommand<string | null>('pick_codex_path');
       if (selected) {
-        await saveSettings({ codex_path: selected });
-        showToast('已更新应用路径');
-        return selected;
+        const ok = await saveSettings({ codex_path: selected });
+        if (ok) {
+          showToast('已更新应用路径');
+          return selected;
+        }
       }
       return null;
     } catch (e) {
       console.error('选择应用路径失败', e);
-      showToast(typeof e === 'string' ? e : '打开文件选择器失败', 'error');
+      showToast(formatErrorMessage(e, '打开文件选择器失败'), 'error');
       return null;
     }
   };
@@ -114,6 +162,9 @@ export function useSettings() {
    * 获取系统自动检测的默认路径
    */
   const detectPath = async (): Promise<string | null> => {
+    if (!isTauriEnv()) {
+      return null;
+    }
     try {
       const path = await invokeCommand<string | null>('detect_codex_path');
       detectedPath.value = path;
@@ -129,6 +180,10 @@ export function useSettings() {
    */
   const launchApp = async (): Promise<LaunchResult | null> => {
     if (isLaunching.value) return null;
+    if (!isTauriEnv()) {
+      showToast('当前浏览器预览模式不支持启动本地应用', 'warning');
+      return null;
+    }
     isLaunching.value = true;
 
     try {
@@ -141,8 +196,7 @@ export function useSettings() {
       return result;
     } catch (e) {
       console.error('启动 Codex 应用失败', e);
-      const errMsg = typeof e === 'string' ? e : '启动应用失败，请检查设置中的安装路径';
-      showToast(errMsg, 'error');
+      showToast(formatErrorMessage(e, '启动应用失败，请检查设置中的安装路径'), 'error');
       return null;
     } finally {
       isLaunching.value = false;

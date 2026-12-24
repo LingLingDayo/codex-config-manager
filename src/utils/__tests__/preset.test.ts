@@ -28,6 +28,56 @@ describe('preset utils', () => {
         false
       );
     });
+
+    it('传入扩展选项时应区分 model、reasoningEffort、上下文限额与 modelAliases', () => {
+      const detailedPreset: PresetConfig = {
+        ...samplePreset,
+        model: 'gpt-6.3-astra',
+        model_reasoning_effort: 'persistent',
+        model_aliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
+        model_context_window: 272000,
+        model_auto_compact_token_limit: 244800,
+      };
+
+      expect(
+        matchesPresetIdentity(detailedPreset, 'sk-secret-123', 'https://api.example.com/v1', {
+          model: 'gpt-6.3-astra',
+          modelReasoningEffort: 'persistent',
+          modelContextWindow: 272000,
+          modelAutoCompactTokenLimit: 244800,
+        })
+      ).toBe(true);
+
+      expect(
+        matchesPresetIdentity(detailedPreset, 'sk-secret-123', 'https://api.example.com/v1', {
+          model: 'gpt-5.6-sol',
+          modelReasoningEffort: 'persistent',
+        })
+      ).toBe(false);
+
+      expect(
+        matchesPresetIdentity(detailedPreset, 'sk-secret-123', 'https://api.example.com/v1', {
+          model: 'gpt-6.3-astra',
+          modelReasoningEffort: 'ultra',
+        })
+      ).toBe(false);
+
+      expect(
+        matchesPresetIdentity(detailedPreset, 'sk-secret-123', 'https://api.example.com/v1', {
+          model: 'gpt-6.3-astra',
+          modelReasoningEffort: 'persistent',
+          modelContextWindow: 128000,
+        })
+      ).toBe(false);
+
+      expect(
+        matchesPresetIdentity(detailedPreset, 'sk-secret-123', 'https://api.example.com/v1', {
+          model: 'gpt-6.3-astra',
+          modelReasoningEffort: 'persistent',
+          modelAliases: [{ slug: 'gpt-6.3-astra', display_name: 'Other Name' }],
+        })
+      ).toBe(false);
+    });
   });
 
   describe('isPresetActive', () => {
@@ -36,17 +86,74 @@ describe('preset utils', () => {
         key: 'sk-secret-123',
         provider_url: 'https://api.example.com/v1',
         is_enabled: false,
+        model: 'gpt-4o',
+        model_reasoning_effort: 'medium',
+        model_context_window: 272000,
+        model_auto_compact_token_limit: 244800,
       };
       expect(isPresetActive(samplePreset, config)).toBe(false);
     });
 
-    it('启用且身份匹配时返回 true', () => {
+    it('启用且身份与配置参数匹配时返回 true', () => {
       const config: CodexConfig = {
         key: 'sk-secret-123',
         provider_url: 'https://api.example.com/v1',
         is_enabled: true,
+        model: 'gpt-4o',
+        model_reasoning_effort: 'medium',
+        model_context_window: 272000,
+        model_auto_compact_token_limit: 244800,
       };
       expect(isPresetActive(samplePreset, config)).toBe(true);
+    });
+
+    it('启用但模型或上下文限额不同时返回 false；compareAliases 为 true 时亦比对别名', () => {
+      const detailedPreset: PresetConfig = {
+        ...samplePreset,
+        model: 'gpt-6.3-astra',
+        model_reasoning_effort: 'persistent',
+        model_aliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
+        model_context_window: 272000,
+        model_auto_compact_token_limit: 244800,
+      };
+      const differentModel: CodexConfig = {
+        key: 'sk-secret-123',
+        provider_url: 'https://api.example.com/v1',
+        is_enabled: true,
+        model: 'gpt-5.6-sol',
+        model_reasoning_effort: 'persistent',
+        model_context_window: 272000,
+        model_auto_compact_token_limit: 244800,
+      };
+      expect(isPresetActive(detailedPreset, differentModel)).toBe(false);
+
+      const differentContext: CodexConfig = {
+        key: 'sk-secret-123',
+        provider_url: 'https://api.example.com/v1',
+        is_enabled: true,
+        model: 'gpt-6.3-astra',
+        model_reasoning_effort: 'persistent',
+        model_context_window: 500000,
+        model_auto_compact_token_limit: 244800,
+      };
+      expect(isPresetActive(detailedPreset, differentContext)).toBe(false);
+
+      const sameModelNoAlias: CodexConfig = {
+        key: 'sk-secret-123',
+        provider_url: 'https://api.example.com/v1',
+        is_enabled: true,
+        model: 'gpt-6.3-astra',
+        model_reasoning_effort: 'persistent',
+        model_aliases: [],
+        model_context_window: 272000,
+        model_auto_compact_token_limit: 244800,
+      };
+      expect(isPresetActive(detailedPreset, sameModelNoAlias, { compareAliases: false })).toBe(
+        true
+      );
+      expect(isPresetActive(detailedPreset, sameModelNoAlias, { compareAliases: true })).toBe(
+        false
+      );
     });
   });
 
@@ -139,7 +246,7 @@ describe('preset utils', () => {
       ).toBe(false);
     });
 
-    it('模型别名列表不一致时应返回 false', () => {
+    it('模型别名列表不一致时应返回 false；compareAliases 为 false 时忽略别名差异', () => {
       expect(
         isPresetContentEqual(samplePreset, {
           key: 'sk-secret-123',
@@ -147,8 +254,26 @@ describe('preset utils', () => {
           model: 'gpt-4o',
           modelReasoningEffort: 'medium',
           modelAliases: [{ slug: 'gpt-4o', display_name: '新别名' }],
+          modelContextWindow: 272000,
+          modelAutoCompactTokenLimit: 244800,
         })
       ).toBe(false);
+
+      expect(
+        isPresetContentEqual(
+          samplePreset,
+          {
+            key: 'sk-secret-123',
+            providerUrl: 'https://api.example.com/v1',
+            model: 'gpt-4o',
+            modelReasoningEffort: 'medium',
+            modelAliases: [],
+            modelContextWindow: 272000,
+            modelAutoCompactTokenLimit: 244800,
+          },
+          { compareAliases: false }
+        )
+      ).toBe(true);
     });
 
     it('兼容旧版单个 display_name 并正确比对别名', () => {

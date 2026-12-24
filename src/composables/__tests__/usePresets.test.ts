@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { usePresets, DEFAULT_PRESETS, resetPresetsState } from '../usePresets';
 import { useConfirm } from '../useConfirm';
@@ -27,6 +27,11 @@ describe('usePresets composable', () => {
     vi.clearAllMocks();
     localStorage.clear();
     resetPresetsState();
+    (window as any).__TAURI_INTERNALS__ = {};
+  });
+
+  afterEach(() => {
+    delete (window as any).__TAURI_INTERNALS__;
   });
 
   describe('loadPresets', () => {
@@ -154,6 +159,22 @@ describe('usePresets composable', () => {
       expect(presets.value[0].model_aliases).toEqual([
         { slug: 'new-model', display_name: 'New Display' },
       ]);
+    });
+
+    it('后端保存失败时不应更新内存预设与 localStorage，并返回 false', async () => {
+      mockedInvoke.mockRejectedValueOnce('磁盘写入失败');
+      const { presets, saveOrUpdatePreset } = usePresets();
+      presets.value = [];
+
+      const success = await saveOrUpdatePreset({
+        name: '失败预设',
+        provider_url: 'https://api.example.com',
+        key: 'sk-fail-123',
+      });
+
+      expect(success).toBe(false);
+      expect(presets.value).toHaveLength(0);
+      expect(localStorage.getItem('codex_presets')).toBeNull();
     });
 
     it('新增预设时应正确持久化更多配置参数（model, reasoning_effort, aliases, context_limits）', async () => {
@@ -328,6 +349,22 @@ describe('usePresets composable', () => {
       expect(await reorderPresets(-1, 1)).toBe(false);
       expect(await reorderPresets(0, 5)).toBe(false);
       // 列表顺序保持不变
+      expect(presets.value.map((p) => p.id)).toEqual(['p1', 'p2']);
+    });
+
+    it('拖拽重排后端保存失败时应保持原顺序并返回 false', async () => {
+      const initialPresets: PresetConfig[] = [
+        { id: 'p1', name: '配置一', provider_url: 'https://p1.com', key: 'k1' },
+        { id: 'p2', name: '配置二', provider_url: 'https://p2.com', key: 'k2' },
+      ];
+      mockedInvoke
+        .mockResolvedValueOnce(initialPresets)
+        .mockRejectedValueOnce('写入失败');
+
+      const { presets, loadPresets, reorderPresets } = usePresets();
+      await loadPresets();
+
+      expect(await reorderPresets(0, 1)).toBe(false);
       expect(presets.value.map((p) => p.id)).toEqual(['p1', 'p2']);
     });
   });

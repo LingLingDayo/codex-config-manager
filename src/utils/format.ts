@@ -97,6 +97,20 @@ export function formatDate(timestamp?: number): string {
 }
 
 /**
+ * 将后端或运行期异常转换为面向用户的可读提示
+ */
+export function formatErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === 'string') {
+    const cleaned = err.trim().replace(/^Error:\s*/i, '');
+    return cleaned || fallback;
+  }
+  if (err instanceof Error && err.message.trim()) {
+    return err.message.trim();
+  }
+  return fallback;
+}
+
+/**
  * 将正整数或正整数字符串规范化为安全正整数；空值或非法值返回 null
  */
 export function normalizePositiveInt(value?: number | string | null): number | null {

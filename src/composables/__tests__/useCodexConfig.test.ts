@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { resetCodexConfigState, useCodexConfig } from '../useCodexConfig';
-import type { CodexConfig } from '../../types/config';
+import { isConfigDirty, resetCodexConfigState, useCodexConfig } from '../useCodexConfig';
+import { REASONING_EFFORT_OPTIONS, type CodexConfig } from '../../types/config';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
@@ -331,6 +331,85 @@ describe('useCodexConfig composable', () => {
       first.currentConfig.key = 'sk-shared';
       const second = useCodexConfig();
       expect(second.currentConfig.key).toBe('sk-shared');
+    });
+  });
+
+  describe('saveModel & reasoning options & isConfigDirty', () => {
+    it('saveModel 应同步更新 model_display_name', async () => {
+      (window as any).__TAURI_INTERNALS__ = {};
+      mockedInvoke.mockResolvedValueOnce(undefined);
+
+      const { currentConfig, saveModel } = useCodexConfig();
+      currentConfig.model_aliases = [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }];
+
+      const success = await saveModel('gpt-6.3-astra');
+      expect(success).toBe(true);
+      expect(currentConfig.model_display_name).toBe('6.3 Astra');
+    });
+
+    it('REASONING_EFFORT_OPTIONS 应同时包含 ultra 与 persistent', () => {
+      const values = REASONING_EFFORT_OPTIONS.map((opt) => opt.value);
+      expect(values).toContain('ultra');
+      expect(values).toContain('persistent');
+    });
+
+    it('isConfigDirty 应准确识别表单变更、上下文限额变化及可选的别名比对', () => {
+      const persisted: CodexConfig = {
+        key: 'sk-1',
+        provider_url: 'https://api.openai.com/v1/',
+        is_enabled: true,
+        model: 'gpt-6.3-astra',
+        model_reasoning_effort: 'persistent',
+        model_aliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
+        model_context_window: 272000,
+        model_auto_compact_token_limit: 244800,
+      };
+
+      expect(
+        isConfigDirty(
+          {
+            key: 'sk-1',
+            providerUrl: 'https://api.openai.com/v1',
+            model: 'gpt-6.3-astra',
+            modelReasoningEffort: 'persistent',
+            modelAliases: [{ slug: 'gpt-6.3-astra', display_name: 'Different' }],
+            modelContextWindow: 272000,
+            modelAutoCompactTokenLimit: 244800,
+          },
+          persisted,
+          { compareAliases: false }
+        )
+      ).toBe(false);
+
+      expect(
+        isConfigDirty(
+          {
+            key: 'sk-1',
+            providerUrl: 'https://api.openai.com/v1',
+            model: 'gpt-6.3-astra',
+            modelReasoningEffort: 'persistent',
+            modelAliases: [{ slug: 'gpt-6.3-astra', display_name: 'Different' }],
+            modelContextWindow: 272000,
+            modelAutoCompactTokenLimit: 244800,
+          },
+          persisted,
+          { compareAliases: true }
+        )
+      ).toBe(true);
+
+      expect(
+        isConfigDirty(
+          {
+            key: 'sk-1',
+            providerUrl: 'https://api.openai.com/v1',
+            model: 'gpt-6.3-astra',
+            modelReasoningEffort: 'persistent',
+            modelContextWindow: 500000,
+            modelAutoCompactTokenLimit: 244800,
+          },
+          persisted
+        )
+      ).toBe(true);
     });
   });
 });

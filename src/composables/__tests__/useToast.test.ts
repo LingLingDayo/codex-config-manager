@@ -1,11 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { useToast } from '../useToast';
+import { resetToastState, useToast } from '../useToast';
 
 describe('useToast composable', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    const { hideToast } = useToast();
-    hideToast();
+    resetToastState();
   });
 
   afterEach(() => {
@@ -60,6 +59,34 @@ describe('useToast composable', () => {
 
     // 再经过 1000ms，第二条结束
     vi.advanceTimersByTime(1000);
+    expect(visible.value).toBe(false);
+  });
+
+  it('不同类型应使用分级默认展示时长', () => {
+    const { showToast, visible } = useToast();
+
+    showToast('成功提示', 'success');
+    vi.advanceTimersByTime(2499);
+    expect(visible.value).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(visible.value).toBe(false);
+
+    showToast('信息提示', 'info');
+    vi.advanceTimersByTime(2799);
+    expect(visible.value).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(visible.value).toBe(false);
+
+    showToast('警告提示', 'warning');
+    vi.advanceTimersByTime(3999);
+    expect(visible.value).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(visible.value).toBe(false);
+
+    showToast('错误提示', 'error');
+    vi.advanceTimersByTime(4499);
+    expect(visible.value).toBe(true);
+    vi.advanceTimersByTime(1);
     expect(visible.value).toBe(false);
   });
 

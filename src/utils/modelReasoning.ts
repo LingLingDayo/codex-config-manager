@@ -4,7 +4,7 @@ import { invokeCommand } from './hybridStorage';
 
 export const DEFAULT_REASONING_SPEC: ModelReasoningSpec = {
   default_level: 'medium',
-  supported_levels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  supported_levels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
 };
 
 /** 内存缓存以减少重复 IPC 请求 */

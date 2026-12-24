@@ -16,32 +16,94 @@ export interface PresetComparisonTarget {
   modelAutoCompactTokenLimit?: number | null;
 }
 
+export interface PresetMatchOptions {
+  model?: string;
+  modelReasoningEffort?: string;
+  modelAliases?: ModelAlias[];
+  modelContextWindow?: number | null;
+  modelAutoCompactTokenLimit?: number | null;
+}
+
 export function matchesPresetIdentity(
   preset: PresetConfig,
   key: string,
-  providerUrl: string
+  providerUrl: string,
+  options?: PresetMatchOptions
 ): boolean {
   const trimmedKey = key.trim();
   const trimmedPresetKey = preset.key.trim();
   if (!trimmedKey || !trimmedPresetKey) return false;
-  return (
+  const baseMatch =
     trimmedPresetKey === trimmedKey &&
-    normalizeUrl(preset.provider_url) === normalizeUrl(providerUrl)
-  );
+    normalizeUrl(preset.provider_url) === normalizeUrl(providerUrl);
+  if (!baseMatch || !options) {
+    return baseMatch;
+  }
+
+  if (options.model !== undefined) {
+    if ((preset.model ?? '').trim() !== options.model.trim()) {
+      return false;
+    }
+  }
+  if (options.modelReasoningEffort !== undefined) {
+    if ((preset.model_reasoning_effort ?? '').trim() !== options.modelReasoningEffort.trim()) {
+      return false;
+    }
+  }
+  if (options.modelAliases !== undefined) {
+    if (
+      !modelAliasesEqual(
+        normalizeModelAliases(preset.model_aliases),
+        normalizeModelAliases(options.modelAliases)
+      )
+    ) {
+      return false;
+    }
+  }
+  if (options.modelContextWindow !== undefined) {
+    if (
+      normalizePositiveInt(preset.model_context_window) !==
+      normalizePositiveInt(options.modelContextWindow)
+    ) {
+      return false;
+    }
+  }
+  if (options.modelAutoCompactTokenLimit !== undefined) {
+    if (
+      normalizePositiveInt(preset.model_auto_compact_token_limit) !==
+      normalizePositiveInt(options.modelAutoCompactTokenLimit)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
-export function isPresetActive(preset: PresetConfig, currentConfig: CodexConfig): boolean {
+export function isPresetActive(
+  preset: PresetConfig,
+  currentConfig: CodexConfig,
+  options?: { compareAliases?: boolean }
+): boolean {
   if (!currentConfig.is_enabled) return false;
-  return matchesPresetIdentity(preset, currentConfig.key, currentConfig.provider_url);
+  return matchesPresetIdentity(preset, currentConfig.key, currentConfig.provider_url, {
+    model: currentConfig.model ?? '',
+    modelReasoningEffort: currentConfig.model_reasoning_effort ?? '',
+    modelAliases: options?.compareAliases ? currentConfig.model_aliases ?? [] : undefined,
+    modelContextWindow: normalizePositiveInt(currentConfig.model_context_window),
+    modelAutoCompactTokenLimit: normalizePositiveInt(
+      currentConfig.model_auto_compact_token_limit
+    ),
+  });
 }
 
 /**
  * 判断当前配置与已保存预设项的完整配置内容是否一致
- * 比较维度包含：Key、Provider URL、Model、Reasoning Effort、Model Aliases
+ * 比较维度包含：Key、Provider URL、Model、Reasoning Effort、上下文限额，及可选的 Model Aliases
  */
 export function isPresetContentEqual(
   preset: PresetConfig,
-  target: PresetComparisonTarget
+  target: PresetComparisonTarget,
+  options?: { compareAliases?: boolean }
 ): boolean {
   if (preset.key.trim() !== target.key.trim()) {
     return false;
@@ -59,15 +121,17 @@ export function isPresetContentEqual(
     return false;
   }
 
-  const targetAliases = normalizeModelAliases(target.modelAliases);
-  const presetAliases = migrateLegacyDisplayName(
-    preset.model_aliases,
-    preset.model,
-    preset.model_display_name
-  );
+  if (options?.compareAliases !== false) {
+    const targetAliases = normalizeModelAliases(target.modelAliases);
+    const presetAliases = migrateLegacyDisplayName(
+      preset.model_aliases,
+      preset.model,
+      preset.model_display_name
+    );
 
-  if (!modelAliasesEqual(targetAliases, presetAliases)) {
-    return false;
+    if (!modelAliasesEqual(targetAliases, presetAliases)) {
+      return false;
+    }
   }
 
   if (

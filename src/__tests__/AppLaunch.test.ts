@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { invoke } from '@tauri-apps/api/core';
 import App from '../App.vue';
@@ -6,7 +6,7 @@ import { resetCodexConfigState } from '../composables/useCodexConfig';
 import { resetPresetsState } from '../composables/usePresets';
 import { resetSettingsState } from '../composables/useSettings';
 import { useConfirm } from '../composables/useConfirm';
-import { useToast } from '../composables/useToast';
+import { resetToastState, useToast } from '../composables/useToast';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
@@ -21,6 +21,12 @@ describe('App.vue - 启动 Codex 安装路径检测测试', () => {
     resetCodexConfigState();
     resetPresetsState();
     resetSettingsState();
+    resetToastState();
+    (window as any).__TAURI_INTERNALS__ = {};
+  });
+
+  afterEach(() => {
+    delete (window as any).__TAURI_INTERNALS__;
   });
 
   it('未检测到安装路径时点击启动，应提示用户去设置中进行配置且不调用启动指令', async () => {
@@ -29,7 +35,12 @@ describe('App.vue - 启动 Codex 安装路径检测测试', () => {
         return { key: 'test-key', provider_url: 'https://api.test.com/v1', is_enabled: true };
       }
       if (cmd === 'get_app_settings') {
-        return { codex_path: '', launch_kill_previous: true };
+        return {
+          codex_path: '',
+          launch_kill_previous: true,
+          show_provider_presets: true,
+          use_model_catalog_override: false,
+        };
       }
       if (cmd === 'detect_codex_path') {
         return null;
@@ -42,7 +53,7 @@ describe('App.vue - 启动 Codex 安装路径检测测试', () => {
     });
     await new Promise((r) => setTimeout(r, 20));
 
-    const { message, type } = useToast();
+    const { visible: toastVisible } = useToast();
     const { confirmState, handleConfirm } = useConfirm();
 
     // 点击启动按钮
@@ -51,11 +62,8 @@ describe('App.vue - 启动 Codex 安装路径检测测试', () => {
     await launchBtn.trigger('click');
     await new Promise((r) => setTimeout(r, 20));
 
-    // 应弹出 Toast 提示
-    expect(message.value).toContain('未检测到 Codex 安装路径，请前往设置中进行配置');
-    expect(type.value).toBe('warning');
-
-    // 应弹出确认弹窗引导前往设置
+    // 仅弹出确认弹窗引导前往设置，避免与 Toast 重复打断
+    expect(toastVisible.value).toBe(false);
     expect(confirmState.value.visible).toBe(true);
     expect(confirmState.value.message).toContain('未检测到 Codex 安装路径');
     expect(confirmState.value.confirmText).toBe('前往设置');

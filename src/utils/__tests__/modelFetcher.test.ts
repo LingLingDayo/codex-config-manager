@@ -290,5 +290,81 @@ describe('modelFetcher utility', () => {
         fetchProviderModels('https://api.openai.com/v1', 'sk-valid')
       ).rejects.toThrow('获取模型列表失败: Failed to fetch');
     });
+
+    it('规范化 URL 后应命中同一份缓存且返回防御性拷贝', async () => {
+      invokeMock.mockResolvedValue({ status: 200, body: okBody(['gpt-6.3-astra']) });
+
+      const first = await fetchProviderModels('https://api.openai.com', 'sk-same');
+      first.push('mutated-model');
+      const second = await fetchProviderModels('https://api.openai.com/v1/', 'sk-same');
+
+      expect(second).toEqual(['gpt-6.3-astra']);
+      expect(invokeMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('不同站点的缓存应互不覆盖', async () => {
+      invokeMock
+        .mockResolvedValueOnce({ status: 200, body: okBody(['model-a']) })
+        .mockResolvedValueOnce({ status: 200, body: okBody(['model-b']) });
+
+      expect(await fetchProviderModels('https://a.example.com/v1', 'sk-a')).toEqual(['model-a']);
+      expect(await fetchProviderModels('https://b.example.com/v1', 'sk-b')).toEqual(['model-b']);
+      expect(await fetchProviderModels('https://a.example.com/v1', 'sk-a')).toEqual(['model-a']);
+      expect(invokeMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('forceRefresh 为 true 时应跳过缓存重新发起请求', async () => {
+      invokeMock
+        .mockResolvedValueOnce({ status: 200, body: okBody(['model-v1']) })
+        .mockResolvedValueOnce({ status: 200, body: okBody(['model-v2']) });
+
+      const first = await fetchProviderModels('https://api.openai.com/v1', 'sk-refresh');
+      const cached = await fetchProviderModels('https://api.openai.com/v1', 'sk-refresh');
+      const refreshed = await fetchProviderModels('https://api.openai.com/v1', 'sk-refresh', {
+        forceRefresh: true,
+      });
+
+      expect(first).toEqual(['model-v1']);
+      expect(cached).toEqual(['model-v1']);
+      expect(refreshed).toEqual(['model-v2']);
+      expect(invokeMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('相同 key 与 URL 的并发请求应去重复用同一 Promise', async () => {
+      let resolveInvoke!: (val: any) => void;
+      const pendingPromise = new Promise((resolve) => {
+        resolveInvoke = resolve;
+      });
+      invokeMock.mockReturnValue(pendingPromise);
+
+      const p1 = fetchProviderModels('https://api.openai.com/v1', 'sk-dedupe');
+      const p2 = fetchProviderModels('https://api.openai.com', 'sk-dedupe');
+
+      resolveInvoke({ status: 200, body: okBody(['gpt-6.3-astra']) });
+
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1).toEqual(['gpt-6.3-astra']);
+      expect(r2).toEqual(['gpt-6.3-astra']);
+      expect(invokeMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('请求进行中清空缓存后，旧结果不应污染新缓存', async () => {
+      let resolveFirst!: (val: any) => void;
+      const firstPending = new Promise((resolve) => {
+        resolveFirst = resolve;
+      });
+      invokeMock
+        .mockReturnValueOnce(firstPending)
+        .mockResolvedValueOnce({ status: 200, body: okBody(['fresh-model']) });
+
+      const p1 = fetchProviderModels('https://api.openai.com/v1', 'sk-epoch');
+      clearModelFetchCache();
+      resolveFirst({ status: 200, body: okBody(['stale-model']) });
+      expect(await p1).toEqual(['stale-model']);
+
+      const p2 = await fetchProviderModels('https://api.openai.com/v1', 'sk-epoch');
+      expect(p2).toEqual(['fresh-model']);
+      expect(invokeMock).toHaveBeenCalledTimes(2);
+    });
   });
 });
