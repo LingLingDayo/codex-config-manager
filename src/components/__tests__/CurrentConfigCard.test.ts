@@ -35,6 +35,7 @@ describe('CurrentConfigCard.vue component', () => {
     const copyBtn = wrapper.find('.btn-copy-key');
     expect(copyBtn.exists()).toBe(true);
     expect(copyBtn.attributes('title')).toBe('复制 API Key');
+    expect(copyBtn.attributes('aria-label')).toBe('复制 API Key');
 
     await copyBtn.trigger('click');
     expect(copyToClipboard).toHaveBeenCalledWith(mockConfig.key);
@@ -50,6 +51,42 @@ describe('CurrentConfigCard.vue component', () => {
 
     await wrapper.find('.btn-copy-key').trigger('click');
     expect(copyToClipboard).not.toHaveBeenCalled();
+  });
+
+  it('支持切换 API Key 明暗显隐并更新 aria-pressed 与输入类型', async () => {
+    const wrapper = mount(CurrentConfigCard, {
+      props: {
+        config: mockConfig,
+        isLoading: false,
+      },
+    });
+
+    const keyInput = wrapper.find('#api-key');
+    const toggleBtn = wrapper.find('.btn-toggle-key');
+
+    expect(keyInput.attributes('type')).toBe('password');
+    expect(toggleBtn.attributes('aria-pressed')).toBe('false');
+
+    await toggleBtn.trigger('click');
+    expect(keyInput.attributes('type')).toBe('text');
+    expect(toggleBtn.attributes('aria-pressed')).toBe('true');
+  });
+
+  it('修改表单字段后保存按钮呈现未保存圆点提示', async () => {
+    const wrapper = mount(CurrentConfigCard, {
+      props: {
+        config: mockConfig,
+        isLoading: false,
+      },
+    });
+
+    const saveBtn = wrapper.find('button[type="submit"].btn-primary');
+    expect(saveBtn.classes()).not.toContain('is-dirty');
+    expect(wrapper.find('.dirty-dot').exists()).toBe(false);
+
+    await wrapper.find('#api-key').setValue('sk-modified-key');
+    expect(saveBtn.classes()).toContain('is-dirty');
+    expect(wrapper.find('.dirty-dot').exists()).toBe(true);
   });
 
   it('正确渲染保存配置按钮及其文案', () => {
@@ -121,7 +158,7 @@ describe('CurrentConfigCard.vue component', () => {
     expect(launchBtn.text()).toContain('重启中...');
   });
 
-  it('更多配置按钮仅为图标，且具备更多配置 hover 提示', async () => {
+  it('更多配置按钮仅为图标，且具备更多配置 hover 提示与 aria-label', async () => {
     const wrapper = mount(CurrentConfigCard, {
       props: {
         config: mockConfig,
@@ -131,8 +168,9 @@ describe('CurrentConfigCard.vue component', () => {
 
     const moreBtn = wrapper.find('.btn-more');
     expect(moreBtn.exists()).toBe(true);
-    expect(moreBtn.text()).toBe(''); // 纯图标无文字
+    expect(moreBtn.text()).toBe('');
     expect(moreBtn.attributes('title')).toBe('更多配置');
+    expect(moreBtn.attributes('aria-label')).toBe('更多配置');
   });
 
   it('恢复默认按钮仅为图标，且具备恢复默认配置 hover 提示与触发 restore-default', async () => {
@@ -145,14 +183,14 @@ describe('CurrentConfigCard.vue component', () => {
 
     const restoreBtn = wrapper.find('.btn-restore');
     expect(restoreBtn.exists()).toBe(true);
-    expect(restoreBtn.text()).toBe(''); // 纯图标无文字
+    expect(restoreBtn.text()).toBe('');
     expect(restoreBtn.attributes('title')).toBe('恢复默认配置（清除中转配置，恢复后将变成使用账号登录）');
 
     await restoreBtn.trigger('click');
     expect(wrapper.emitted('restore-default')).toBeTruthy();
   });
 
-  it('当输入配置匹配已保存的预设时，卡片头部的保存按钮呈现已保存高亮与填充状态', async () => {
+  it('当输入配置匹配已保存的预设时，卡片头部的收藏按钮呈现已保存状态', async () => {
     const wrapper = mount(CurrentConfigCard, {
       props: {
         config: mockConfig,
@@ -173,7 +211,6 @@ describe('CurrentConfigCard.vue component', () => {
     expect(headerSaveBtn.exists()).toBe(true);
     expect(headerSaveBtn.classes()).toContain('is-saved');
 
-    // 修改 key 使其不匹配任何预设
     const keyInput = wrapper.find('#api-key');
     await keyInput.setValue('sk-different-key');
 
@@ -199,29 +236,23 @@ describe('CurrentConfigCard.vue component', () => {
       },
     });
 
-    // 初始状态下全部内容完全一致，按钮应不显示
     expect(wrapper.find('.card-header .btn-text-action').exists()).toBe(false);
 
-    // 打开抽屉或修改 customModel
     const drawer = wrapper.findComponent({ name: 'ConfigDrawer' });
     expect(drawer.exists()).toBe(true);
 
-    // 模拟在抽屉中修改模型为 o3-mini
     drawer.vm.$emit('update:modelValue', 'o3-mini');
     await wrapper.vm.$nextTick();
 
-    // 修改后完整配置与预设不一致，按钮应显示且文案为“更新配置”
     const headerSaveBtn = wrapper.find('.card-header .btn-text-action');
     expect(headerSaveBtn.exists()).toBe(true);
     expect(headerSaveBtn.text()).toContain('更新配置');
 
-    // 恢复为原有模型后，按钮应再次隐藏
     drawer.vm.$emit('update:modelValue', mockConfig.model);
     await wrapper.vm.$nextTick();
 
     expect(wrapper.find('.card-header .btn-text-action').exists()).toBe(false);
 
-    // 修改上下文窗口后，按钮应显示且提交时携带新值
     drawer.vm.$emit('update:modelContextWindow', '272000');
     drawer.vm.$emit('update:modelAutoCompactTokenLimit', '244800');
     await wrapper.vm.$nextTick();
@@ -237,7 +268,56 @@ describe('CurrentConfigCard.vue component', () => {
     );
   });
 
-  it('上下文窗口为 0 时应阻止提交', async () => {
+  it('根据 modelCatalogOverride 控制模型别名变更是否计入未保存与更新状态', async () => {
+    const basePreset = {
+      id: 'preset_override',
+      name: '覆盖测试预设',
+      provider_url: mockConfig.provider_url,
+      key: mockConfig.key,
+      model: mockConfig.model,
+      model_reasoning_effort: mockConfig.model_reasoning_effort,
+      model_aliases: [{ slug: 'gpt-4o', display_name: '4o 预设别名' }],
+    };
+
+    const offWrapper = mount(CurrentConfigCard, {
+      props: {
+        config: { ...mockConfig, model_aliases: [], model_display_name: '' },
+        isLoading: false,
+        presets: [basePreset],
+        modelCatalogOverride: false,
+      },
+    });
+
+    expect(offWrapper.find('.dirty-dot').exists()).toBe(false);
+    expect(offWrapper.find('.card-header .btn-text-action').exists()).toBe(false);
+
+    const offDrawer = offWrapper.findComponent({ name: 'ConfigDrawer' });
+    offDrawer.vm.$emit('update:modelAliases', [{ slug: 'gpt-4o', display_name: '新别名' }]);
+    await offWrapper.vm.$nextTick();
+    expect(offWrapper.find('.dirty-dot').exists()).toBe(false);
+    expect(offWrapper.find('.card-header .btn-text-action').exists()).toBe(false);
+
+    const onWrapper = mount(CurrentConfigCard, {
+      props: {
+        config: {
+          ...mockConfig,
+          model_aliases: [{ slug: 'gpt-4o', display_name: '4o 预设别名' }],
+        },
+        isLoading: false,
+        presets: [basePreset],
+        modelCatalogOverride: true,
+      },
+    });
+
+    expect(onWrapper.find('.dirty-dot').exists()).toBe(false);
+    const onDrawer = onWrapper.findComponent({ name: 'ConfigDrawer' });
+    onDrawer.vm.$emit('update:modelAliases', [{ slug: 'gpt-4o', display_name: '新别名' }]);
+    await onWrapper.vm.$nextTick();
+    expect(onWrapper.find('.dirty-dot').exists()).toBe(true);
+    expect(onWrapper.find('.card-header .btn-text-action').text()).toContain('更新配置');
+  });
+
+  it('上下文窗口为 0 或自动压缩阈值大于上下文窗口时应阻止提交', async () => {
     const wrapper = mount(CurrentConfigCard, {
       props: {
         config: mockConfig,
@@ -247,6 +327,13 @@ describe('CurrentConfigCard.vue component', () => {
 
     const drawer = wrapper.findComponent({ name: 'ConfigDrawer' });
     drawer.vm.$emit('update:modelContextWindow', '0');
+    await wrapper.vm.$nextTick();
+
+    await wrapper.find('form.config-form').trigger('submit.prevent');
+    expect(wrapper.emitted('save-config')).toBeUndefined();
+
+    drawer.vm.$emit('update:modelContextWindow', '200000');
+    drawer.vm.$emit('update:modelAutoCompactTokenLimit', '250000');
     await wrapper.vm.$nextTick();
 
     await wrapper.find('form.config-form').trigger('submit.prevent');

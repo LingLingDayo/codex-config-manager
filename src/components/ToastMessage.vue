@@ -1,81 +1,120 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+import { AlertCircle, AlertTriangle, CheckCircle2, Info } from '@lucide/vue';
 import { useToast } from '../composables/useToast';
 
 const { message, type, visible } = useToast();
+
+const liveRole = computed(() => (type.value === 'error' ? 'alert' : 'status'));
+const ariaLive = computed(() => (type.value === 'error' ? 'assertive' : 'polite'));
 </script>
 
 <template>
   <div class="toast-container">
-    <div class="toast" :class="[type, { hidden: !visible }]">
-      <span>{{ message }}</span>
+    <div
+      class="toast"
+      :class="[type, { hidden: !visible }]"
+      :role="liveRole"
+      :aria-live="ariaLive"
+      aria-atomic="true"
+    >
+      <CheckCircle2
+        v-if="type === 'success'"
+        :size="14"
+        :stroke-width="2"
+        class="toast-icon"
+        aria-hidden="true"
+      />
+      <AlertCircle
+        v-else-if="type === 'error'"
+        :size="14"
+        :stroke-width="2"
+        class="toast-icon"
+        aria-hidden="true"
+      />
+      <AlertTriangle
+        v-else-if="type === 'warning'"
+        :size="14"
+        :stroke-width="2"
+        class="toast-icon"
+        aria-hidden="true"
+      />
+      <Info
+        v-else
+        :size="14"
+        :stroke-width="2"
+        class="toast-icon"
+        aria-hidden="true"
+      />
+      <span class="toast-text">{{ message }}</span>
     </div>
   </div>
 </template>
 
 <style lang="scss" scoped>
 @use '../styles/variables' as *;
-@use '../styles/animations' as *;
 
 .toast-container {
   position: fixed;
-  top: 14px;
+  top: 12px;
   left: 0;
   right: 0;
   display: flex;
   justify-content: center;
   align-items: center;
   pointer-events: none;
-  z-index: 2000;
+  z-index: $z-toast;
+  padding: 0 $space-4;
 }
 
 .toast {
   pointer-events: auto;
-  background-color: $bg-tertiary;
-  border: 1px solid $border-color;
-  padding: 5px 14px;
-  border-radius: $border-radius-round;
-  font-size: 0.76rem;
+  background-color: $surface-overlay;
+  color: $ink-primary;
+  padding: 7px 12px;
+  border-radius: $radius-md;
+  font-size: $font-size-sm;
   font-weight: 500;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
-  backdrop-filter: blur(8px);
+  line-height: 1.4;
+  max-width: min(440px, calc(100vw - 32px));
+  box-shadow: $shadow-toast;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  gap: 7px;
   opacity: 1;
   transform: translateY(0);
   transition:
-    opacity 0.25s ease,
-    transform 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-  z-index: 100;
+    opacity $duration-base $ease-out,
+    transform $duration-base $ease-out;
 
   &.hidden {
     opacity: 0;
-    transform: translateY(-8px);
+    transform: translateY(-6px);
     pointer-events: none;
   }
 
-  &.success {
-    border-color: rgba($success, 0.4);
-    color: $success;
-    background: rgba($success, 0.08);
+  &.success .toast-icon {
+    color: $status-success;
   }
 
-  &.error {
-    border-color: rgba($danger, 0.4);
-    color: $danger;
-    background: rgba($danger, 0.08);
+  &.error .toast-icon {
+    color: $status-danger;
   }
 
-  &.warning {
-    border-color: rgba($warning, 0.4);
-    color: $warning;
-    background: rgba($warning, 0.08);
+  &.warning .toast-icon {
+    color: $status-warning;
   }
 
-  &.info {
-    border-color: rgba($accent-blue, 0.4);
-    color: $accent-blue;
-    background: rgba($accent-blue, 0.08);
+  &.info .toast-icon {
+    color: $accent;
   }
+}
+
+.toast-icon {
+  flex-shrink: 0;
+}
+
+.toast-text {
+  word-break: break-word;
 }
 </style>

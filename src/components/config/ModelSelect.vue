@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
+import { Check, ChevronDown, Loader2, RefreshCw, X } from '@lucide/vue';
 import { useToast } from '../../composables/useToast';
 import { fetchProviderModels } from '../../utils/modelFetcher';
 
@@ -19,7 +20,7 @@ const props = withDefaults(
     modelValue: '',
     apiKey: '',
     providerUrl: '',
-    placeholder: '例如: gpt-5.6-sol 或下拉选择',
+    placeholder: '例如: gpt-6.3-astra 或下拉选择',
     disabled: false,
     clearable: true,
     seedModels: () => [],
@@ -37,8 +38,11 @@ const { showToast } = useToast();
 
 const containerRef = ref<HTMLElement | null>(null);
 const inputRef = ref<HTMLInputElement | null>(null);
+const listRef = ref<HTMLElement | null>(null);
 const isOpen = ref<boolean>(false);
 const isLoading = ref<boolean>(false);
+const highlightedIndex = ref<number>(-1);
+let fetchSeq = 0;
 
 // 模型列表缓存机制
 const cachedModels = ref<string[]>([]);
@@ -46,14 +50,19 @@ const lastFetchedKey = ref<string>('');
 const lastFetchedUrl = ref<string>('');
 const filterText = ref<string>('');
 
+const listboxId = computed(() => `${props.id || 'model-select'}-listbox`);
+
 // 当 key 或 url 变更时，自动失效过往缓存
 watch(
   () => [props.apiKey, props.providerUrl],
   ([newKey, newUrl]) => {
     if (newKey !== lastFetchedKey.value || newUrl !== lastFetchedUrl.value) {
+      fetchSeq += 1;
+      isLoading.value = false;
       cachedModels.value = [];
       lastFetchedKey.value = '';
       lastFetchedUrl.value = '';
+      highlightedIndex.value = -1;
     }
   }
 );
@@ -78,15 +87,29 @@ const filteredModels = computed<string[]>(() => {
   return cachedModels.value.filter((m) => m.toLowerCase().includes(query));
 });
 
+const activeOptionId = computed(() => {
+  if (!isOpen.value || highlightedIndex.value < 0) return undefined;
+  return `${listboxId.value}-option-${highlightedIndex.value}`;
+});
+
+const scrollHighlightedIntoView = async () => {
+  await nextTick();
+  const activeEl = listRef.value?.querySelector<HTMLElement>('.dropdown-item.is-highlighted');
+  activeEl?.scrollIntoView?.({ block: 'nearest' });
+};
+
 // 核心请求逻辑
 const performFetch = async (url: string, key: string, isManualRefresh = false) => {
+  const currentSeq = ++fetchSeq;
   isLoading.value = true;
   try {
-    const models = await fetchProviderModels(url, key);
+    const models = await fetchProviderModels(url, key, { forceRefresh: isManualRefresh });
+    if (currentSeq !== fetchSeq) return;
     cachedModels.value = models;
     lastFetchedKey.value = key;
     lastFetchedUrl.value = url;
     filterText.value = '';
+    highlightedIndex.value = models.length > 0 ? 0 : -1;
 
     if (models.length === 0) {
       showToast('未获取到可用模型', 'warning');
@@ -100,10 +123,13 @@ const performFetch = async (url: string, key: string, isManualRefresh = false) =
       );
     }
   } catch (err: any) {
+    if (currentSeq !== fetchSeq) return;
     const errorMsg = err?.message || '获取模型列表失败';
     showToast(errorMsg, 'error');
   } finally {
-    isLoading.value = false;
+    if (currentSeq === fetchSeq) {
+      isLoading.value = false;
+    }
   }
 };
 
@@ -111,7 +137,6 @@ const performFetch = async (url: string, key: string, isManualRefresh = false) =
 const handleDropdownClick = async () => {
   if (props.disabled || isLoading.value) return;
 
-  // 若当前已处于展开状态，则收起
   if (isOpen.value) {
     isOpen.value = false;
     return;
@@ -120,7 +145,6 @@ const handleDropdownClick = async () => {
   const key = props.apiKey?.trim() || '';
   const url = props.providerUrl?.trim() || '';
 
-  // 严格校验前置必填项
   if (!key && !url) {
     showToast('请先配置 API Key 和地址', 'warning');
     return;
@@ -134,7 +158,6 @@ const handleDropdownClick = async () => {
     return;
   }
 
-  // 若当前 key 与 url 已成功拉取过且存在模型数据，直接展开并重置过滤文本
   if (
     cachedModels.value.length > 0 &&
     lastFetchedKey.value === key &&
@@ -142,10 +165,15 @@ const handleDropdownClick = async () => {
   ) {
     filterText.value = '';
     isOpen.value = true;
+    const currentIdx = cachedModels.value.findIndex(
+      (item) => item.trim() === props.modelValue.trim()
+    );
+    highlightedIndex.value = currentIdx >= 0 ? currentIdx : 0;
+    inputRef.value?.focus();
+    void scrollHighlightedIntoView();
     return;
   }
 
-  // 否则发起实际远程请求
   await performFetch(url, key);
 };
 
@@ -165,35 +193,73 @@ const selectModel = (model: string) => {
   emit('change', model);
   isOpen.value = false;
   filterText.value = '';
+  highlightedIndex.value = -1;
   inputRef.value?.focus();
 };
 
-// 键盘与输入事件
 const handleInput = (event: Event) => {
   const val = (event.target as HTMLInputElement).value;
   filterText.value = val;
+  highlightedIndex.value = filteredModels.value.length > 0 ? 0 : -1;
   emit('update:modelValue', val);
   emit('change', val);
 };
 
-// 清空当前输入
 const handleClear = (event: MouseEvent) => {
   event.stopPropagation();
   if (props.disabled) return;
   emit('update:modelValue', '');
   emit('change', '');
   filterText.value = '';
+  highlightedIndex.value = -1;
   inputRef.value?.focus();
 };
 
-// 键盘快捷键监听
+// 键盘快捷键与上下导航
 const handleKeyDown = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
     if (isOpen.value) {
+      e.preventDefault();
       e.stopPropagation();
       isOpen.value = false;
     }
-  } else if (e.key === 'Enter') {
+    return;
+  }
+
+  if (e.key === 'ArrowDown') {
+    if (!isOpen.value) {
+      void handleDropdownClick();
+      e.preventDefault();
+      return;
+    }
+    if (filteredModels.value.length > 0) {
+      e.preventDefault();
+      highlightedIndex.value = (highlightedIndex.value + 1) % filteredModels.value.length;
+      void scrollHighlightedIntoView();
+    }
+    return;
+  }
+
+  if (e.key === 'ArrowUp' && isOpen.value && filteredModels.value.length > 0) {
+    e.preventDefault();
+    highlightedIndex.value =
+      highlightedIndex.value <= 0
+        ? filteredModels.value.length - 1
+        : highlightedIndex.value - 1;
+    void scrollHighlightedIntoView();
+    return;
+  }
+
+  if (e.key === 'Enter') {
+    if (
+      isOpen.value &&
+      highlightedIndex.value >= 0 &&
+      filteredModels.value[highlightedIndex.value]
+    ) {
+      e.preventDefault();
+      selectModel(filteredModels.value[highlightedIndex.value]);
+      return;
+    }
     if (isOpen.value) {
       isOpen.value = false;
     }
@@ -231,6 +297,11 @@ onUnmounted(() => {
         :id="id"
         :value="modelValue"
         type="text"
+        role="combobox"
+        aria-autocomplete="list"
+        :aria-expanded="isOpen"
+        :aria-controls="listboxId"
+        :aria-activedescendant="activeOptionId"
         :placeholder="placeholder"
         :disabled="disabled"
         :title="title"
@@ -247,64 +318,25 @@ onUnmounted(() => {
           v-if="clearable && modelValue && !disabled"
           type="button"
           class="btn-icon btn-clear"
-          title="清空"
+          title="清空模型"
+          aria-label="清空模型"
           @click="handleClear"
         >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="13"
-            height="13"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
+          <X :size="13" :stroke-width="1.75" />
         </button>
 
-        <!-- 下拉/获取模型列表按钮 -->
         <button
           type="button"
           class="btn-icon btn-dropdown"
           :class="{ rotated: isOpen && !isLoading, 'is-loading': isLoading }"
           :title="isLoading ? '正在获取模型列表...' : isOpen ? '收起模型列表' : '获取并展开可用模型列表'"
+          :aria-label="isLoading ? '正在获取模型列表' : isOpen ? '收起模型列表' : '获取并展开可用模型列表'"
+          :aria-expanded="isOpen"
           :disabled="disabled || isLoading"
-          tabindex="-1"
           @click.stop="handleDropdownClick"
         >
-          <svg
-            v-if="isLoading"
-            class="spin"
-            xmlns="http://www.w3.org/2000/svg"
-            width="13"
-            height="13"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-          </svg>
-          <svg
-            v-else
-            xmlns="http://www.w3.org/2000/svg"
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <polyline points="6 9 12 15 18 9" />
-          </svg>
+          <Loader2 v-if="isLoading" :size="13" :stroke-width="2" class="spin" />
+          <ChevronDown v-else :size="14" :stroke-width="1.75" />
         </button>
       </div>
     </div>
@@ -312,7 +344,6 @@ onUnmounted(() => {
     <!-- 下拉选项菜单 -->
     <Transition name="select-dropdown">
       <div v-if="isOpen && !disabled" class="model-dropdown-menu">
-        <!-- 顶部状态栏与刷新操作 -->
         <div class="dropdown-header">
           <span class="models-count">
             {{
@@ -324,55 +355,39 @@ onUnmounted(() => {
           <button
             type="button"
             class="btn-refresh"
-            title="重新从中转站拉取最新模型列表"
+            title="重新拉取最新模型列表"
+            aria-label="刷新可用模型列表"
             :disabled="isLoading"
             @click="handleRefreshClick"
           >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="11"
-              height="11"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <polyline points="23 4 23 10 17 10" />
-              <polyline points="1 20 1 14 7 14" />
-              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-            </svg>
+            <RefreshCw :size="11" :stroke-width="2" :class="{ spin: isLoading }" />
             <span>刷新</span>
           </button>
         </div>
 
-        <!-- 选项列表 -->
-        <ul class="dropdown-list">
+        <ul :id="listboxId" ref="listRef" class="dropdown-list" role="listbox">
           <li
-            v-for="item in filteredModels"
+            v-for="(item, index) in filteredModels"
+            :id="`${listboxId}-option-${index}`"
             :key="item"
+            role="option"
+            :aria-selected="modelValue.trim() === item.trim()"
             class="dropdown-item"
-            :class="{ active: modelValue.trim() === item.trim() }"
+            :class="{
+              active: modelValue.trim() === item.trim(),
+              'is-highlighted': index === highlightedIndex,
+            }"
             :title="item"
+            @mouseenter="highlightedIndex = index"
             @click.stop="selectModel(item)"
           >
             <span class="item-label">{{ item }}</span>
-            <svg
+            <Check
               v-if="modelValue.trim() === item.trim()"
-              xmlns="http://www.w3.org/2000/svg"
-              width="13"
-              height="13"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
+              :size="13"
+              :stroke-width="2.25"
               class="check-icon"
-            >
-              <polyline points="20 6 9 17 4 12" />
-            </svg>
+            />
           </li>
           <li v-if="filteredModels.length === 0 && cachedModels.length > 0" class="empty-tip">
             无匹配模型，回车即可作为自定义名称
@@ -389,13 +404,14 @@ onUnmounted(() => {
 <style lang="scss" scoped>
 @use '../../styles/variables' as *;
 @use '../../styles/mixins' as *;
+@use '../../styles/animations' as *;
 
 .model-select {
   position: relative;
   width: 100%;
 
   &.disabled {
-    opacity: 0.6;
+    opacity: 0.55;
     pointer-events: none;
   }
 }
@@ -409,19 +425,25 @@ onUnmounted(() => {
 
 .model-select-input {
   @include input-base;
-  padding-right: 48px;
-  font-size: 0.82rem;
+  height: 32px;
+  padding: 0 32px 0 9px;
+  font-size: $font-size-sm;
   font-family: $font-family-mono;
   width: 100%;
 
+  &::placeholder {
+    font-family: $font-family-base;
+    font-size: $font-size-xs;
+  }
+
   &.has-clear {
-    padding-right: 66px;
+    padding-right: 54px;
   }
 }
 
 .actions-wrapper {
   position: absolute;
-  right: 6px;
+  right: 4px;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
@@ -430,37 +452,26 @@ onUnmounted(() => {
 }
 
 .btn-icon {
-  background: transparent;
-  border: none;
-  color: $text-muted;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-  border-radius: $border-radius-sm;
-  transition: all 0.2s ease;
+  @include button-ghost;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: $radius-xs;
+  color: $ink-tertiary;
 
   &:hover:not(:disabled) {
-    color: $text-main;
-    background: rgba(255, 255, 255, 0.1);
-  }
-
-  &:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
+    color: $ink-primary;
+    background-color: rgba(255, 255, 255, 0.08);
   }
 }
 
 .btn-dropdown {
-  transition: color 0.2s ease;
-
   svg:not(.spin) {
-    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform $duration-fast $ease-out;
   }
 
   &.rotated {
-    color: $accent-blue;
+    color: $accent;
 
     svg:not(.spin) {
       transform: rotate(180deg);
@@ -468,7 +479,7 @@ onUnmounted(() => {
   }
 
   &.is-loading {
-    color: $accent-blue;
+    color: $accent;
   }
 }
 
@@ -476,27 +487,14 @@ onUnmounted(() => {
   animation: spin 0.8s linear infinite;
 }
 
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .model-dropdown-menu {
+  @include surface-overlay;
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
   right: 0;
-  z-index: 1200;
-  background: $bg-secondary;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: $border-radius-md;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(12px);
-  max-height: 190px;
+  z-index: $z-popover;
+  max-height: 184px;
   display: flex;
   flex-direction: column;
   padding: 4px;
@@ -506,37 +504,28 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 6px 6px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 3px 6px 5px;
+  border-bottom: 1px solid $line-subtle;
   margin-bottom: 3px;
 }
 
 .models-count {
-  font-size: 0.72rem;
-  color: $text-muted;
+  font-size: $font-size-xs;
+  color: $ink-tertiary;
   user-select: none;
 }
 
 .btn-refresh {
-  background: transparent;
-  border: none;
-  color: $accent-blue;
-  font-size: 0.72rem;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
+  @include button-ghost;
+  height: 22px;
+  padding: 0 5px;
   gap: 3px;
-  padding: 2px 4px;
-  border-radius: $border-radius-sm;
-  transition: all 0.15s ease;
+  font-size: $font-size-xs;
+  color: $accent;
 
   &:hover:not(:disabled) {
-    background: rgba($accent-blue, 0.12);
-  }
-
-  &:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
+    background-color: $accent-soft;
+    color: $accent-hover;
   }
 }
 
@@ -546,9 +535,9 @@ onUnmounted(() => {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   overflow-y: auto;
-  max-height: 145px;
+  max-height: 142px;
   @include custom-scrollbar;
 }
 
@@ -557,37 +546,37 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   padding: 5px 8px;
-  border-radius: $border-radius-sm;
+  border-radius: $radius-xs;
   cursor: pointer;
-  transition: background 0.18s ease, color 0.18s ease;
+  transition:
+    background-color $duration-fast $ease-out,
+    color $duration-fast $ease-out;
 
-  &:hover {
-    background: rgba(255, 255, 255, 0.08);
+  &:hover,
+  &.is-highlighted {
+    background-color: $surface-hover;
   }
 
   &.active {
-    background: rgba($accent-blue, 0.14);
-    color: $accent-blue;
+    background-color: $accent-soft;
 
     .item-label {
-      color: $accent-blue;
-      font-weight: 600;
+      color: $accent;
+      font-weight: 500;
     }
   }
 }
 
 .item-label {
-  font-size: 0.78rem;
-  color: $text-main;
+  font-size: $font-size-sm;
+  color: $ink-primary;
   font-family: $font-family-mono;
   line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  @include text-ellipsis;
 }
 
 .check-icon {
-  color: $accent-blue;
+  color: $accent;
   flex-shrink: 0;
   margin-left: 6px;
 }
@@ -595,14 +584,15 @@ onUnmounted(() => {
 .empty-tip {
   padding: 8px;
   text-align: center;
-  font-size: 0.74rem;
-  color: $text-muted;
+  font-size: $font-size-xs;
+  color: $ink-tertiary;
 }
 
-/* 动效 */
 .select-dropdown-enter-active,
 .select-dropdown-leave-active {
-  transition: opacity 0.16s ease, transform 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    opacity $duration-fast $ease-out,
+    transform $duration-fast $ease-out;
 }
 
 .select-dropdown-enter-from,

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from 'vue';
+import { computed, ref, watch, onMounted, onUnmounted, nextTick } from 'vue';
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from '@lucide/vue';
 import type { ConfirmType } from '../types/config';
 import { useConfirm, getDefaultTitle, getDefaultConfirmText } from '../composables/useConfirm';
 
@@ -14,6 +15,9 @@ const props = withDefaults(
 
 const { confirmState, handleConfirm, handleCancel } = useConfirm();
 
+const confirmBtnRef = ref<HTMLButtonElement | null>(null);
+const cancelBtnRef = ref<HTMLButtonElement | null>(null);
+
 const isVisible = computed(() => confirmState.value.visible);
 const resolvedType = computed<ConfirmType>(() => confirmState.value.type || 'warning');
 const resolvedTitle = computed(
@@ -27,6 +31,27 @@ const resolvedConfirmText = computed(
 const resolvedCancelText = computed(() => confirmState.value.cancelText || '取消');
 const resolvedShowCancel = computed(() => confirmState.value.showCancel !== false);
 
+const dialogRole = computed(() =>
+  resolvedType.value === 'danger' || resolvedType.value === 'warning'
+    ? 'alertdialog'
+    : 'dialog'
+);
+
+watch(
+  isVisible,
+  async (visible) => {
+    if (!visible) return;
+    await nextTick();
+    if (!isVisible.value) return;
+    if (resolvedType.value === 'danger' && resolvedShowCancel.value) {
+      cancelBtnRef.value?.focus();
+    } else {
+      confirmBtnRef.value?.focus();
+    }
+  },
+  { immediate: true }
+);
+
 const onConfirm = () => {
   handleConfirm();
 };
@@ -39,11 +64,11 @@ const handleKeyDown = (e: KeyboardEvent) => {
   if (!isVisible.value) return;
   if (e.key === 'Escape') {
     e.preventDefault();
+    e.stopPropagation();
     onCancel();
   } else if (e.key === 'Enter') {
-    // 如果当前焦点不是取消按钮，回车直接确认
-    const activeEl = document.activeElement;
-    if (activeEl && activeEl.classList.contains('btn-cancel')) {
+    // 焦点在任意按钮上时交由浏览器原生按钮点击处理，避免取消/关闭误确认或重复触发
+    if (document.activeElement instanceof HTMLButtonElement) {
       return;
     }
     e.preventDefault();
@@ -65,93 +90,35 @@ onUnmounted(() => {
     <div
       v-if="isVisible"
       class="confirm-backdrop"
-      role="dialog"
+      :role="dialogRole"
       aria-modal="true"
+      aria-labelledby="confirm-modal-title"
+      aria-describedby="confirm-modal-desc"
       @click.self="onCancel"
     >
       <div class="confirm-dialog" :class="[`type-${resolvedType}`]">
-        <!-- 头部区域与关闭按钮 -->
-        <div class="dialog-header">
+        <header class="dialog-header">
           <div class="icon-and-title">
-            <!-- 样式图标徽章 -->
-            <div class="icon-badge" :class="resolvedType">
-              <!-- 危险样式 (danger) -->
-              <svg
+            <div class="icon-badge" :class="resolvedType" aria-hidden="true">
+              <AlertTriangle
                 v-if="resolvedType === 'danger'"
-                xmlns="http://www.w3.org/2000/svg"
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path
-                  d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"
-                />
-                <line x1="12" y1="9" x2="12" y2="13" />
-                <line x1="12" y1="17" x2="12.01" y2="17" />
-              </svg>
-
-              <!-- 警告样式 (warning) -->
-              <svg
+                :size="15"
+                :stroke-width="2"
+              />
+              <AlertCircle
                 v-else-if="resolvedType === 'warning'"
-                xmlns="http://www.w3.org/2000/svg"
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="8" x2="12" y2="12" />
-                <line x1="12" y1="16" x2="12.01" y2="16" />
-              </svg>
-
-              <!-- 成功样式 (success) -->
-              <svg
+                :size="15"
+                :stroke-width="2"
+              />
+              <CheckCircle2
                 v-else-if="resolvedType === 'success'"
-                xmlns="http://www.w3.org/2000/svg"
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                <polyline points="22 4 12 14.01 9 11.01" />
-              </svg>
-
-              <!-- 信息样式 (info) -->
-              <svg
-                v-else
-                xmlns="http://www.w3.org/2000/svg"
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="16" x2="12" y2="12" />
-                <line x1="12" y1="8" x2="12.01" y2="8" />
-              </svg>
+                :size="15"
+                :stroke-width="2"
+              />
+              <Info v-else :size="15" :stroke-width="2" />
             </div>
 
-            <div class="title-wrap">
-              <h3 class="confirm-title">{{ resolvedTitle }}</h3>
-            </div>
+            <h3 id="confirm-modal-title" class="confirm-title">{{ resolvedTitle }}</h3>
           </div>
 
           <button
@@ -161,25 +128,11 @@ onUnmounted(() => {
             aria-label="关闭"
             @click="onCancel"
           >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
+            <X :size="14" :stroke-width="1.75" />
           </button>
-        </div>
+        </header>
 
-        <!-- 内容区域 -->
-        <div class="dialog-body">
+        <div id="confirm-modal-desc" class="dialog-body">
           <slot>
             <p class="confirm-message">{{ resolvedMessage }}</p>
             <p v-if="resolvedDetail" class="confirm-detail">
@@ -188,10 +141,10 @@ onUnmounted(() => {
           </slot>
         </div>
 
-        <!-- 操作按钮行 -->
-        <div class="dialog-footer">
+        <footer class="dialog-footer">
           <button
             v-if="resolvedShowCancel"
+            ref="cancelBtnRef"
             type="button"
             class="btn btn-cancel"
             @click="onCancel"
@@ -200,14 +153,15 @@ onUnmounted(() => {
           </button>
 
           <button
+            ref="confirmBtnRef"
             type="button"
             class="btn btn-confirm"
             :class="[resolvedType]"
             @click="onConfirm"
           >
-            <span>{{ resolvedConfirmText }}</span>
+            {{ resolvedConfirmText }}
           </button>
-        </div>
+        </footer>
       </div>
     </div>
   </Teleport>
@@ -221,30 +175,27 @@ onUnmounted(() => {
 .confirm-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.68);
-  backdrop-filter: blur(8px);
+  background-color: $backdrop-scrim;
   display: flex;
   justify-content: center;
   align-items: center;
-  z-index: 2500;
-  padding: 14px;
-  animation: fadeIn 0.2s ease forwards;
+  z-index: $z-confirm;
+  padding: $space-4;
+  animation: fadeIn $duration-fast $ease-out forwards;
 }
 
 .confirm-dialog {
   position: relative;
   width: 100%;
-  max-width: 380px;
-  max-height: calc(100vh - 20px);
-  background: $bg-tertiary;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: $border-radius-lg;
-  padding: 0;
+  max-width: 360px;
+  max-height: calc(100vh - 24px);
+  background-color: $surface-modal;
+  border-radius: $radius-lg;
+  box-shadow: $shadow-modal;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.7);
-  animation: scaleIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   overflow: hidden;
+  animation: scaleIn $duration-base $ease-out forwards;
 }
 
 .dialog-header {
@@ -252,8 +203,7 @@ onUnmounted(() => {
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  padding: 14px 18px 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 14px $space-4 8px;
   flex-shrink: 0;
 }
 
@@ -265,73 +215,58 @@ onUnmounted(() => {
 }
 
 .icon-badge {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
+  width: 28px;
+  height: 28px;
+  border-radius: $radius-sm;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 
   &.danger {
-    background: rgba($danger, 0.15);
-    color: $danger;
+    background-color: $status-danger-soft;
+    color: $status-danger;
   }
 
   &.warning {
-    background: rgba($warning, 0.15);
-    color: $warning;
+    background-color: $status-warning-soft;
+    color: $status-warning;
   }
 
   &.info {
-    background: rgba($accent-blue, 0.15);
-    color: $accent-blue;
+    background-color: $accent-soft;
+    color: $accent;
   }
 
   &.success {
-    background: rgba($success, 0.15);
-    color: $success;
+    background-color: $status-success-soft;
+    color: $status-success;
   }
-}
-
-.title-wrap {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
 }
 
 .confirm-title {
-  font-size: 0.94rem;
-  font-weight: 600;
-  color: $text-main;
-  letter-spacing: -0.2px;
-  line-height: 1.3;
   margin: 0;
+  font-size: $font-size-lg;
+  font-weight: 600;
+  color: $ink-primary;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  @include text-ellipsis;
 }
 
 .btn-close {
-  background: transparent;
-  border: none;
-  color: $text-muted;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 4px;
-  border-radius: $border-radius-sm;
-  transition: all 0.2s ease;
-
-  &:hover {
-    background: rgba(255, 255, 255, 0.1);
-    color: $text-main;
-  }
+  @include button-ghost;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  flex-shrink: 0;
 }
 
 .dialog-body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 12px 18px;
+  padding: 2px $space-4 14px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -339,19 +274,18 @@ onUnmounted(() => {
 }
 
 .confirm-message {
-  font-size: 0.86rem;
-  color: $text-main;
-  line-height: 1.5;
   margin: 0;
-  font-weight: 500;
+  font-size: $font-size-md;
+  color: $ink-primary;
+  line-height: 1.5;
   word-break: break-word;
 }
 
 .confirm-detail {
-  font-size: 0.78rem;
-  color: $text-muted;
-  line-height: 1.5;
   margin: 0;
+  font-size: $font-size-sm;
+  color: $ink-secondary;
+  line-height: 1.5;
   word-break: break-word;
 }
 
@@ -359,81 +293,65 @@ onUnmounted(() => {
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  gap: 10px;
-  padding: 10px 18px 14px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  background: $bg-tertiary;
+  gap: $space-2;
+  padding: 10px $space-4;
+  border-top: 1px solid $line-subtle;
   flex-shrink: 0;
 }
 
 .btn {
-  @include button-base;
-  height: 32px;
-  box-sizing: border-box;
+  height: 30px;
   padding: 0 14px;
-  font-size: 0.82rem;
-  font-weight: 500;
-  border-radius: $border-radius-sm;
-  line-height: 1;
+  font-size: $font-size-sm;
+  box-sizing: border-box;
 }
 
 .btn-cancel {
-  background-color: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: $text-muted;
-
-  &:hover:not(:disabled) {
-    background-color: rgba(255, 255, 255, 0.12);
-    color: $text-main;
-    border-color: rgba(255, 255, 255, 0.2);
-  }
+  @include button-secondary;
 }
 
 .btn-confirm {
-  color: #ffffff;
-  border: none;
-  outline: none;
+  @include button-base;
   font-weight: 600;
 
   &.warning {
-    background: #f59e0b;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-
-    &:hover:not(:disabled) {
-      background: #d97706;
-    }
-  }
-
-  &.danger {
-    background: #ef4444;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-
-    &:hover:not(:disabled) {
-      background: #dc2626;
-    }
-  }
-
-  &.info {
-    background: $accent-gradient;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+    background-color: $status-warning-solid;
+    color: $status-warning-ink;
 
     &:hover:not(:disabled) {
       filter: brightness(1.08);
     }
   }
 
-  &.success {
-    background: #10b981;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  &.danger {
+    background-color: $status-danger-solid;
+    color: #ffffff;
 
     &:hover:not(:disabled) {
-      background: #059669;
+      background-color: $status-danger-solid-hover;
     }
   }
 
-  &:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
+  &.info {
+    background-color: $cta-bg;
+    color: $cta-ink;
+
+    &:hover:not(:disabled) {
+      background-color: $cta-bg-hover;
+    }
+
+    &:active:not(:disabled) {
+      background-color: $cta-bg-active;
+    }
+  }
+
+  &.success {
+    background-color: $status-success-solid;
+    color: #ffffff;
+
+    &:hover:not(:disabled) {
+      filter: brightness(1.1);
+    }
   }
 }
 </style>

@@ -1,7 +1,10 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mount, enableAutoUnmount } from '@vue/test-utils';
 import PresetListModal from '../PresetListModal.vue';
+import { useSettings, resetSettingsState } from '../../composables/useSettings';
 import type { CodexConfig } from '../../types/config';
+
+enableAutoUnmount(afterEach);
 
 const mockCurrentConfig: CodexConfig = {
   key: 'sk-test-123',
@@ -25,14 +28,15 @@ function mockItemRect(el: Element, top: number, height = 50) {
 }
 
 describe('PresetListModal.vue component', () => {
-  const wrappers: Array<ReturnType<typeof mount>> = [];
-
-  afterEach(() => {
-    wrappers.forEach((w) => w.unmount());
-    wrappers.length = 0;
+  beforeEach(() => {
+    resetSettingsState();
   });
 
-  it('弹窗标题应正确显示为「配置列表」', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('弹窗标题应正确显示为「配置列表」，空态文案与无障碍属性统一', () => {
     const wrapper = mount(PresetListModal, {
       props: {
         visible: true,
@@ -40,33 +44,43 @@ describe('PresetListModal.vue component', () => {
         currentConfig: mockCurrentConfig,
       },
     });
-    wrappers.push(wrapper);
 
     const title = wrapper.find('.modal-header h3');
     expect(title.exists()).toBe(true);
     expect(title.text()).toBe('配置列表');
+    expect(wrapper.find('.empty-title').text()).toBe('暂无保存的配置');
+    expect(wrapper.find('.modal-dialog').attributes('role')).toBe('dialog');
+    expect(wrapper.find('.modal-dialog').attributes('aria-modal')).toBe('true');
   });
 
-  it('点击头部关闭按钮或按 ESC 键触发 close 事件', async () => {
+  it('点击头部关闭按钮或按 ESC 键触发 close 事件，且上层有表单弹窗时不穿透关闭', async () => {
     const wrapper = mount(PresetListModal, {
       props: {
         visible: true,
         presets: [],
         currentConfig: mockCurrentConfig,
       },
+      attachTo: document.body,
     });
-    wrappers.push(wrapper);
+
+    const formBackdrop = document.createElement('div');
+    formBackdrop.className = 'preset-form-backdrop';
+    document.body.appendChild(formBackdrop);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    expect(wrapper.emitted('close')).toBeUndefined();
+
+    formBackdrop.remove();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    expect(wrapper.emitted('close')).toHaveLength(1);
 
     const closeBtn = wrapper.find('.modal-close-btn');
     expect(closeBtn.exists()).toBe(true);
     await closeBtn.trigger('click');
-
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-
     expect(wrapper.emitted('close')).toHaveLength(2);
   });
 
-  it('不应渲染底部 footer 区域', () => {
+  it('不应渲染底部 footer 区域，非空时在头部展示配置数量', () => {
     const wrapper = mount(PresetListModal, {
       props: {
         visible: true,
@@ -76,14 +90,14 @@ describe('PresetListModal.vue component', () => {
         currentConfig: mockCurrentConfig,
       },
     });
-    wrappers.push(wrapper);
 
+    expect(wrapper.find('.preset-count').text()).toBe('1');
     expect(wrapper.find('.modal-footer').exists()).toBe(false);
     expect(wrapper.find('.footer-tip').exists()).toBe(false);
     expect(wrapper.find('.btn-close').exists()).toBe(false);
   });
 
-  it('单击任意项应触发 select-preset 事件，双击任意项均应触发 apply-preset 事件', async () => {
+  it('单击任意项应触发 select-preset 事件，双击任意项均应触发 apply-preset 事件，并支持编辑与删除', async () => {
     const mockPresets = [
       { id: 'p1', name: '预设 1', provider_url: 'https://p1.com', key: 'k1' },
       {
@@ -101,9 +115,11 @@ describe('PresetListModal.vue component', () => {
         currentConfig: mockCurrentConfig,
       },
     });
-    wrappers.push(wrapper);
 
     const items = wrapper.findAll('.preset-item');
+    expect(items[0].attributes('aria-current')).toBeUndefined();
+    expect(items[1].attributes('aria-current')).toBe('true');
+
     await items[0].trigger('click');
     expect(wrapper.emitted('select-preset')).toHaveLength(1);
     expect(wrapper.emitted('select-preset')?.[0]).toEqual([mockPresets[0]]);
@@ -114,9 +130,42 @@ describe('PresetListModal.vue component', () => {
     expect(wrapper.emitted('apply-preset')).toHaveLength(2);
     expect(wrapper.emitted('apply-preset')?.[0]).toEqual([mockPresets[0]]);
     expect(wrapper.emitted('apply-preset')?.[1]).toEqual([mockPresets[1]]);
+
+    await wrapper.find('[aria-label="编辑配置 预设 1"]').trigger('click');
+    expect(wrapper.emitted('edit-preset')?.[0]).toEqual([mockPresets[0]]);
+
+    await wrapper.find('[aria-label="删除配置 预设 1"]').trigger('click');
+    expect(wrapper.emitted('delete-preset')?.[0]).toEqual([mockPresets[0]]);
   });
 
-  it('存在多个预设时整项卡片支持指针拖拽重排且松手后不误触切换', async () => {
+  it('开启模型列表覆盖时应比对模型别名以对齐生效态口径', () => {
+    const { settings } = useSettings();
+    settings.value.use_model_catalog_override = true;
+
+    const wrapper = mount(PresetListModal, {
+      props: {
+        visible: true,
+        presets: [
+          {
+            id: 'p-alias',
+            name: '带别名配置',
+            key: 'sk-test-123',
+            provider_url: 'https://api.openai.com/v1',
+            model_aliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
+          },
+        ],
+        currentConfig: {
+          ...mockCurrentConfig,
+          model_aliases: [{ slug: 'gpt-6.3-astra', display_name: '不同别名' }],
+        },
+      },
+    });
+
+    expect(wrapper.find('.preset-item').attributes('aria-current')).toBeUndefined();
+    expect(wrapper.find('.preset-item').classes()).not.toContain('is-active');
+  });
+
+  it('存在多个预设时整项支持指针拖拽重排且松手后不误触切换', async () => {
     const mockPresets = [
       { id: 'p1', name: '预设 1', provider_url: 'https://p1.com', key: 'k1' },
       { id: 'p2', name: '预设 2', provider_url: 'https://p2.com', key: 'k2' },
@@ -129,7 +178,6 @@ describe('PresetListModal.vue component', () => {
         currentConfig: mockCurrentConfig,
       },
     });
-    wrappers.push(wrapper);
 
     const items = wrapper.findAll('.preset-item');
     expect(items).toHaveLength(2);
@@ -176,7 +224,6 @@ describe('PresetListModal.vue component', () => {
     expect(wrapper.emitted('reorder-presets')).toBeTruthy();
     expect(wrapper.emitted('reorder-presets')?.[0]).toEqual([0, 1]);
 
-    // 拖拽放置后立即点击或双击目标项，绝不应误触发 apply-preset 事件
     await items[1].trigger('click');
     await items[1].trigger('dblclick');
     expect(wrapper.emitted('apply-preset')).toBeFalsy();
@@ -195,7 +242,6 @@ describe('PresetListModal.vue component', () => {
         currentConfig: mockCurrentConfig,
       },
     });
-    wrappers.push(wrapper);
 
     const items = wrapper.findAll('.preset-item');
     mockItemRect(items[0].element, 100, 50);
@@ -221,7 +267,7 @@ describe('PresetListModal.vue component', () => {
     await wrapper.vm.$nextTick();
     expect(items[0].classes()).toContain('is-dragging');
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
     await wrapper.vm.$nextTick();
 
     expect(items[0].classes()).not.toContain('is-dragging');
@@ -241,7 +287,6 @@ describe('PresetListModal.vue component', () => {
         currentConfig: mockCurrentConfig,
       },
     });
-    wrappers.push(wrapper);
 
     const items = wrapper.findAll('.preset-item');
     expect(items).toHaveLength(1);

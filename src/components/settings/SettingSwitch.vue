@@ -4,6 +4,7 @@ const props = withDefaults(
     modelValue: boolean;
     disabled?: boolean;
     ariaLabel?: string;
+    id?: string;
   }>(),
   {
     disabled: false,
@@ -26,6 +27,7 @@ const toggle = () => {
 
 <template>
   <button
+    :id="id"
     type="button"
     role="switch"
     :aria-checked="modelValue"
@@ -35,39 +37,52 @@ const toggle = () => {
     :class="{ active: modelValue, disabled }"
     @click="toggle"
   >
-    <span class="switch-thumb"></span>
+    <span class="switch-thumb" aria-hidden="true"></span>
   </button>
 </template>
 
 <style lang="scss" scoped>
 @use '../../styles/variables' as *;
+@use '../../styles/mixins' as *;
 
 .setting-switch {
   position: relative;
-  width: 38px;
-  height: 22px;
-  border-radius: 12px;
-  background-color: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  width: 36px;
+  height: 20px;
+  border-radius: $radius-pill;
+  background-color: $surface-hover;
+  border: 1px solid $line-strong;
   cursor: pointer;
   outline: none;
   padding: 0;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  flex-shrink: 0;
+  transition:
+    background-color $duration-fast $ease-out,
+    border-color $duration-fast $ease-out,
+    box-shadow $duration-fast $ease-out;
   user-select: none;
 
-  &:focus-visible {
-    box-shadow: 0 0 0 2px $accent-blue;
+  @include focus-ring;
+
+  &:hover:not(:disabled) {
+    border-color: rgba(255, 255, 255, 0.24);
+
+    .switch-thumb {
+      background-color: $ink-primary;
+    }
   }
 
   &.active {
-    background: $accent-gradient;
-    border-color: rgba($accent-blue, 0.4);
-    box-shadow: 0 2px 8px rgba($accent-blue, 0.35);
+    background-color: $accent-solid;
+    border-color: transparent;
+
+    &:hover:not(:disabled) {
+      background-color: $accent-solid-hover;
+    }
 
     .switch-thumb {
       transform: translateX(16px);
       background-color: #ffffff;
-      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
     }
   }
 
@@ -81,11 +96,12 @@ const toggle = () => {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background-color: $text-muted;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.2s ease;
+  width: 14px;
+  height: 14px;
+  border-radius: $radius-pill;
+  background-color: $ink-secondary;
+  transition:
+    transform $duration-base $ease-out,
+    background-color $duration-fast $ease-out;
 }
 </style>

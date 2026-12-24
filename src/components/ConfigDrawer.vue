@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
+import { X } from '@lucide/vue';
 import MoreConfigFields from './config/MoreConfigFields.vue';
 import type { ModelAlias } from '../types/config';
 
@@ -13,6 +14,8 @@ const props = withDefaults(
     modelAutoCompactTokenLimit?: string;
     apiKey?: string;
     providerUrl?: string;
+    modelCatalogOverride?: boolean;
+    isDirty?: boolean;
   }>(),
   {
     reasoningEffort: '',
@@ -21,6 +24,8 @@ const props = withDefaults(
     modelAutoCompactTokenLimit: '',
     apiKey: '',
     providerUrl: '',
+    modelCatalogOverride: undefined,
+    isDirty: false,
   }
 );
 
@@ -33,10 +38,19 @@ const emit = defineEmits<{
   (e: 'close'): void;
 }>();
 
+const drawerPanelRef = ref<HTMLElement | null>(null);
+
 const handleKeyDown = (e: KeyboardEvent) => {
-  if (e.key === 'Escape' && props.visible) {
-    emit('close');
-  }
+  if (e.key !== 'Escape' || !props.visible || e.defaultPrevented) return;
+  // 若抽屉内存在展开的下拉浮层，交由其先行收起，避免误关整个抽屉
+  const hasExpandedPopover = Boolean(
+    drawerPanelRef.value?.querySelector(
+      '[aria-expanded="true"], .model-select.is-open, .setting-select.is-open'
+    )
+  );
+  if (hasExpandedPopover) return;
+  e.stopPropagation();
+  emit('close');
 };
 
 onMounted(() => {
@@ -52,31 +66,34 @@ onUnmounted(() => {
   <Teleport to="body">
     <Transition name="drawer">
       <div v-if="visible" class="drawer-backdrop" @click.self="emit('close')">
-        <div class="drawer-panel">
-          <!-- 右上角绝对定位关闭按钮，不额外挤占垂直空间 -->
-          <button
-            type="button"
-            class="btn-drawer-close"
-            title="关闭 (Esc)"
-            @click="emit('close')"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
+        <div
+          ref="drawerPanelRef"
+          class="drawer-panel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="config-drawer-title"
+        >
+          <div class="drawer-grab-bar" aria-hidden="true"></div>
 
-          <!-- 抽屉配置项列表主体：复用统一的更多配置表单组件 -->
+          <header class="drawer-header">
+            <div class="drawer-title-group">
+              <h3 id="config-drawer-title">更多配置</h3>
+              <span v-if="isDirty" class="drawer-dirty-hint">未保存，关闭后请点击「保存配置」</span>
+              <span v-else class="drawer-subtitle">针对当前中转配置</span>
+            </div>
+
+            <button
+              type="button"
+              class="btn-drawer-close"
+              title="关闭 (Esc)"
+              aria-label="关闭更多配置抽屉"
+              @click="emit('close')"
+            >
+              <X :size="15" :stroke-width="1.75" />
+            </button>
+          </header>
+
+          <!-- 抽屉配置项主体：无框平铺复用统一的更多配置表单组件 -->
           <div class="drawer-content">
             <MoreConfigFields
               :model="modelValue"
@@ -86,6 +103,7 @@ onUnmounted(() => {
               :model-auto-compact-token-limit="modelAutoCompactTokenLimit"
               :api-key="apiKey"
               :provider-url="providerUrl"
+              :model-catalog-override="modelCatalogOverride"
               @update:model="emit('update:modelValue', $event)"
               @update:reasoning-effort="emit('update:reasoningEffort', $event)"
               @update:model-aliases="emit('update:modelAliases', $event)"
@@ -106,10 +124,10 @@ onUnmounted(() => {
 
 .drawer-enter-active,
 .drawer-leave-active {
-  transition: opacity 0.22s ease;
+  transition: opacity $duration-panel $ease-out;
 
   .drawer-panel {
-    transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform $duration-panel $ease-drawer;
   }
 }
 
@@ -125,9 +143,8 @@ onUnmounted(() => {
 .drawer-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(4px);
-  z-index: 1000;
+  background-color: $backdrop-scrim;
+  z-index: $z-drawer;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -137,44 +154,77 @@ onUnmounted(() => {
   position: relative;
   width: 100%;
   height: 80%;
-  background: $bg-primary;
-  border-top-left-radius: $border-radius-lg;
-  border-top-right-radius: $border-radius-lg;
-  box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.45);
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: $surface-panel;
+  border-top-left-radius: $radius-lg;
+  border-top-right-radius: $radius-lg;
+  border-top: 1px solid $line-strong;
+  box-shadow: $shadow-drawer;
   display: flex;
   flex-direction: column;
-  padding: 14px 18px;
   overflow: hidden;
 }
 
-.btn-drawer-close {
-  position: absolute;
-  top: 10px;
-  right: 12px;
-  background: transparent;
-  border: none;
-  color: $text-muted;
-  cursor: pointer;
+.drawer-grab-bar {
+  width: 32px;
+  height: 3px;
+  border-radius: $radius-pill;
+  background-color: rgba(255, 255, 255, 0.14);
+  margin: 5px auto 2px;
+  flex-shrink: 0;
+}
+
+.drawer-header {
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 4px;
-  border-radius: $border-radius-sm;
-  transition: all 0.2s ease;
-  z-index: 10;
+  justify-content: space-between;
+  gap: $space-2;
+  padding: 2px $space-4 6px;
+  border-bottom: 1px solid $line-subtle;
+  flex-shrink: 0;
+}
 
-  &:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: $text-main;
+.drawer-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: $space-2;
+  min-width: 0;
+
+  h3 {
+    font-size: $font-size-lg;
+    font-weight: 600;
+    color: $ink-primary;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
   }
+}
+
+.drawer-subtitle {
+  font-size: $font-size-xs;
+  color: $ink-tertiary;
+  @include text-ellipsis;
+}
+
+.drawer-dirty-hint {
+  font-size: $font-size-xs;
+  color: $accent;
+  @include text-ellipsis;
+}
+
+.btn-drawer-close {
+  @include button-ghost;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: $radius-sm;
+  color: $ink-secondary;
+  flex-shrink: 0;
 }
 
 .drawer-content {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding-top: 4px;
-  padding-right: 20px;
+  padding: 8px $space-4 8px;
   @include custom-scrollbar;
 }
 </style>

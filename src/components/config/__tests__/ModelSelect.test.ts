@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import ModelSelect from '../ModelSelect.vue';
 import * as modelFetcher from '../../../utils/modelFetcher';
 import { useToast } from '../../../composables/useToast';
@@ -9,17 +9,19 @@ describe('ModelSelect.vue component', () => {
     vi.restoreAllMocks();
   });
 
-  it('正确渲染输入框及其初始值与 id', () => {
+  it('正确渲染输入框及其初始值、id 与 combobox ARIA 属性', () => {
     const wrapper = mount(ModelSelect, {
       props: {
-        modelValue: 'gpt-5.6-sol',
+        modelValue: 'gpt-6.3-astra',
         id: 'custom-model-input',
       },
     });
 
     const input = wrapper.find<HTMLInputElement>('#custom-model-input');
     expect(input.exists()).toBe(true);
-    expect(input.element.value).toBe('gpt-5.6-sol');
+    expect(input.element.value).toBe('gpt-6.3-astra');
+    expect(input.attributes('role')).toBe('combobox');
+    expect(input.attributes('aria-expanded')).toBe('false');
   });
 
   it('用户输入文本时触发 update:modelValue 与 change 事件', async () => {
@@ -103,10 +105,10 @@ describe('ModelSelect.vue component', () => {
     expect(type.value).toBe('warning');
   });
 
-  it('已配置 key 与 url 时点击下拉按钮拉取并展开模型列表，支持点击选项回填', async () => {
+  it('已配置 key 与 url 时点击下拉按钮拉取并展开模型列表，支持点击与键盘上下键选择', async () => {
     const fetchSpy = vi
       .spyOn(modelFetcher, 'fetchProviderModels')
-      .mockResolvedValue(['claude-3-5-sonnet', 'gpt-4o', 'gpt-5.6-sol']);
+      .mockResolvedValue(['claude-3-5-sonnet', 'gpt-4o', 'gpt-6.3-astra']);
 
     const wrapper = mount(ModelSelect, {
       props: {
@@ -117,24 +119,33 @@ describe('ModelSelect.vue component', () => {
     });
 
     await wrapper.find('.btn-dropdown').trigger('click');
-    expect(fetchSpy).toHaveBeenCalledWith('https://api.openai.com/v1', 'sk-valid');
+    await flushPromises();
+    expect(fetchSpy).toHaveBeenCalledWith('https://api.openai.com/v1', 'sk-valid', {
+      forceRefresh: false,
+    });
 
-    // 展开了下拉菜单
     const menu = wrapper.find('.model-dropdown-menu');
     expect(menu.exists()).toBe(true);
+    expect(wrapper.find('input').attributes('aria-expanded')).toBe('true');
 
     const items = wrapper.findAll('.dropdown-item');
     expect(items.length).toBe(3);
     expect(items[0].text()).toContain('claude-3-5-sonnet');
     expect(items[1].text()).toContain('gpt-4o');
-    expect(items[2].text()).toContain('gpt-5.6-sol');
+    expect(items[2].text()).toContain('gpt-6.3-astra');
 
-    // 点击第二个选项 gpt-4o
-    await items[1].trigger('click');
+    // 点击刷新按钮触发 forceRefresh: true
+    await wrapper.find('.btn-refresh').trigger('click');
+    await flushPromises();
+    expect(fetchSpy).toHaveBeenLastCalledWith('https://api.openai.com/v1', 'sk-valid', {
+      forceRefresh: true,
+    });
+
+    // 键盘向下移动一项并按回车选中 gpt-4o
+    await wrapper.find('.model-select').trigger('keydown', { key: 'ArrowDown' });
+    await wrapper.find('.model-select').trigger('keydown', { key: 'Enter' });
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['gpt-4o']);
     expect(wrapper.emitted('change')?.[0]).toEqual(['gpt-4o']);
-
-    // 选择后收起下拉菜单
     expect(wrapper.find('.model-dropdown-menu').exists()).toBe(false);
   });
 
@@ -152,6 +163,7 @@ describe('ModelSelect.vue component', () => {
     });
 
     await wrapper.find('.btn-dropdown').trigger('click');
+    await flushPromises();
 
     const { message, type } = useToast();
     expect(message.value).toBe('API Key 无效或未授权');

@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { mount, enableAutoUnmount } from '@vue/test-utils';
 import ConfirmModal from '../ConfirmModal.vue';
 import { useConfirm } from '../../composables/useConfirm';
+
+enableAutoUnmount(afterEach);
 
 describe('ConfirmModal.vue component', () => {
   const { resetConfirmState, showConfirm } = useConfirm();
@@ -22,7 +24,7 @@ describe('ConfirmModal.vue component', () => {
     expect(wrapper.find('.confirm-backdrop').exists()).toBe(false);
   });
 
-  it('响应 useConfirm 的 showConfirm 并渲染对应类型与文本', async () => {
+  it('响应 useConfirm 的 showConfirm 并渲染对应类型、语义角色与文本', async () => {
     const wrapper = mount(ConfirmModal, {
       props: { teleport: false },
     });
@@ -38,6 +40,10 @@ describe('ConfirmModal.vue component', () => {
     await wrapper.vm.$nextTick();
 
     expect(wrapper.find('.confirm-backdrop').exists()).toBe(true);
+    expect(wrapper.find('.confirm-backdrop').attributes('role')).toBe('alertdialog');
+    expect(wrapper.find('.confirm-backdrop').attributes('aria-labelledby')).toBe(
+      'confirm-modal-title'
+    );
     expect(wrapper.find('.confirm-dialog').classes()).toContain('type-danger');
     expect(wrapper.find('.confirm-title').text()).toBe('删除警告');
     expect(wrapper.find('.confirm-message').text()).toBe('确认要删除吗？');
@@ -61,11 +67,34 @@ describe('ConfirmModal.vue component', () => {
     });
     await wrapper.vm.$nextTick();
 
+    expect(wrapper.find('.confirm-backdrop').attributes('role')).toBe('dialog');
     expect(wrapper.find('.confirm-dialog').classes()).toContain('type-info');
     await wrapper.find('.btn-confirm').trigger('click');
     expect(await confirmPromise).toBe(true);
     await wrapper.vm.$nextTick();
     expect(wrapper.find('.confirm-backdrop').exists()).toBe(false);
+  });
+
+  it('焦点在关闭或取消按钮上时按 Enter 不应误触发确认', async () => {
+    const confirmPromise = showConfirm({
+      message: '关闭按钮焦点测试',
+      type: 'warning',
+    });
+    const wrapper = mount(ConfirmModal, {
+      props: { teleport: false },
+      attachTo: document.body,
+    });
+    await wrapper.vm.$nextTick();
+
+    const closeBtn = wrapper.find('.btn-close').element as HTMLButtonElement;
+    closeBtn.focus();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('.confirm-backdrop').exists()).toBe(true);
+
+    await wrapper.find('.btn-cancel').trigger('click');
+    expect(await confirmPromise).toBe(false);
+    wrapper.unmount();
   });
 
   it('按下 Escape 键时应取消并关闭弹窗', async () => {
@@ -80,7 +109,7 @@ describe('ConfirmModal.vue component', () => {
 
     expect(wrapper.find('.confirm-backdrop').exists()).toBe(true);
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
     const result = await promise;
 
     expect(result).toBe(false);

@@ -6,14 +6,14 @@ export const MORE_CONFIG_META = {
   model: {
     label: '默认模型',
     title:
-      '对应 config.toml 中的 model 字段。用于指定兼容 OpenAI 格式的目标模型，留空则使用默认模型。',
-    placeholder: '例如: gpt-5.6-sol',
+      '对应 config.toml 中的 model 字段。用于指定目标模型，留空则沿用 Codex 默认值。',
+    placeholder: '例如: gpt-6.3-astra',
   },
   reasoningEffort: {
     label: '默认思考强度',
     title:
-      '对应 config.toml 中的 model_reasoning_effort 字段。用于配置模型的深度思考与推理强度，请务必选择所选模型实际支持的思考强度档位（若模型不支持思考请设为 none 或留空）。',
-    placeholder: '例如: low / medium / high',
+      '对应 config.toml 中的 model_reasoning_effort 字段。请选择目标模型支持的档位（如 persistent / ultra / high / medium）。',
+    placeholder: '例如: medium / high / persistent',
   },
   contextWindow: {
     label: '上下文窗口',
@@ -30,18 +30,18 @@ export const MORE_CONFIG_META = {
   aliases: {
     label: '模型列表',
     title:
-      '将中转站可用模型同步到 Codex 选择器。左侧为模型 ID，右侧可附带自定义显示别名（默认与模型名相同）。保存后写入本工具自管的模型目录文件，重启 Codex 后即可选用这些模型。',
+      '左侧为模型 ID，右侧为显示别名。仅当「系统设置」开启「使用软件模型列表覆盖」时，保存或启动才会同步至 Codex 模型选择器。',
   },
 } as const;
 </script>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import SettingItem from '../settings/SettingItem.vue';
 import SettingInput from '../settings/SettingInput.vue';
 import SettingSelect from '../settings/SettingSelect.vue';
 import ModelSelect from './ModelSelect.vue';
 import ModelAliasList from './ModelAliasList.vue';
+import { useSettings } from '../../composables/useSettings';
 import {
   fetchModelReasoningSpec,
   mapReasoningLevelsToOptions,
@@ -64,6 +64,7 @@ const props = withDefaults(
     idPrefix?: string;
     apiKey?: string;
     providerUrl?: string;
+    modelCatalogOverride?: boolean;
   }>(),
   {
     modelValue: '',
@@ -75,6 +76,7 @@ const props = withDefaults(
     idPrefix: '',
     apiKey: '',
     providerUrl: '',
+    modelCatalogOverride: undefined,
   }
 );
 
@@ -88,20 +90,36 @@ const emit = defineEmits<{
   (e: 'enter'): void;
 }>();
 
+const { settings } = useSettings();
 const fetchedModels = ref<string[]>([]);
 
 const resolvedModel = computed(() => props.model || props.modelValue || '');
 
+const isCatalogOverrideEnabled = computed(() =>
+  props.modelCatalogOverride !== undefined
+    ? props.modelCatalogOverride
+    : Boolean(settings.value.use_model_catalog_override)
+);
+
+const overrideNoticeText = computed(() =>
+  isCatalogOverrideEnabled.value
+    ? '系统设置已开启覆盖，保存或启动时同步（支持 6.3-astra 持续/ultra）。'
+    : '系统设置未开启模型列表覆盖，此列表仅保存，不覆盖 Codex 原生模型。'
+);
+
 const availableReasoningOptions = ref(REASONING_EFFORT_OPTIONS);
+let reasoningSpecSeq = 0;
 
 watch(
   resolvedModel,
   async (newModel) => {
+    const currentSeq = ++reasoningSpecSeq;
     if (!newModel.trim()) {
       availableReasoningOptions.value = REASONING_EFFORT_OPTIONS;
       return;
     }
     const spec = await fetchModelReasoningSpec(newModel);
+    if (currentSeq !== reasoningSpecSeq) return;
     availableReasoningOptions.value = mapReasoningLevelsToOptions(spec.supported_levels);
   },
   { immediate: true }
@@ -152,13 +170,10 @@ const handleAutoCompactUpdate = (val: string) => {
 <template>
   <div class="more-config-fields-grid">
     <!-- 默认模型 -->
-    <SettingItem
-      class="field-model"
-      :label="MORE_CONFIG_META.model.label"
-      direction="vertical"
-      :span="1"
-      :title="MORE_CONFIG_META.model.title"
-    >
+    <div class="config-field col-span-1 field-model">
+      <label class="field-label" :for="modelInputId" :title="MORE_CONFIG_META.model.title">
+        {{ MORE_CONFIG_META.model.label }}
+      </label>
       <ModelSelect
         :id="modelInputId"
         :model-value="resolvedModel"
@@ -170,16 +185,17 @@ const handleAutoCompactUpdate = (val: string) => {
         @update:model-value="handleModelUpdate"
         @enter="emit('enter')"
       />
-    </SettingItem>
+    </div>
 
     <!-- 默认思考强度 -->
-    <SettingItem
-      class="field-reasoning"
-      :label="MORE_CONFIG_META.reasoningEffort.label"
-      direction="vertical"
-      :span="1"
-      :title="MORE_CONFIG_META.reasoningEffort.title"
-    >
+    <div class="config-field col-span-1 field-reasoning">
+      <label
+        class="field-label"
+        :for="reasoningSelectId"
+        :title="MORE_CONFIG_META.reasoningEffort.title"
+      >
+        {{ MORE_CONFIG_META.reasoningEffort.label }}
+      </label>
       <SettingSelect
         :id="reasoningSelectId"
         :model-value="reasoningEffort"
@@ -190,16 +206,17 @@ const handleAutoCompactUpdate = (val: string) => {
         @update:model-value="emit('update:reasoningEffort', $event)"
         @keydown.enter="emit('enter')"
       />
-    </SettingItem>
+    </div>
 
     <!-- 上下文窗口 -->
-    <SettingItem
-      class="field-context-window"
-      :label="MORE_CONFIG_META.contextWindow.label"
-      direction="vertical"
-      :span="1"
-      :title="MORE_CONFIG_META.contextWindow.title"
-    >
+    <div class="config-field col-span-1 field-context-window">
+      <label
+        class="field-label"
+        :for="contextWindowInputId"
+        :title="MORE_CONFIG_META.contextWindow.title"
+      >
+        {{ MORE_CONFIG_META.contextWindow.label }}
+      </label>
       <SettingSelect
         :id="contextWindowInputId"
         :model-value="modelContextWindow"
@@ -212,16 +229,17 @@ const handleAutoCompactUpdate = (val: string) => {
         @update:model-value="handleContextWindowUpdate"
         @keydown.enter="emit('enter')"
       />
-    </SettingItem>
+    </div>
 
     <!-- 自动压缩阈值 -->
-    <SettingItem
-      class="field-auto-compact"
-      :label="MORE_CONFIG_META.autoCompactTokenLimit.label"
-      direction="vertical"
-      :span="1"
-      :title="MORE_CONFIG_META.autoCompactTokenLimit.title"
-    >
+    <div class="config-field col-span-1 field-auto-compact">
+      <label
+        class="field-label"
+        :for="autoCompactInputId"
+        :title="MORE_CONFIG_META.autoCompactTokenLimit.title"
+      >
+        {{ MORE_CONFIG_META.autoCompactTokenLimit.label }}
+      </label>
       <SettingInput
         :id="autoCompactInputId"
         :model-value="modelAutoCompactTokenLimit"
@@ -233,60 +251,133 @@ const handleAutoCompactUpdate = (val: string) => {
         @update:model-value="handleAutoCompactUpdate"
         @keydown.enter="emit('enter')"
       />
-    </SettingItem>
+    </div>
 
-    <!-- 模型列表 -->
-    <SettingItem
-      class="field-aliases"
-      :label="MORE_CONFIG_META.aliases.label"
-      direction="vertical"
-      :span="2"
-      :title="MORE_CONFIG_META.aliases.title"
-    >
+    <!-- 模型列表（发丝线水平分隔，无嵌套卡片） -->
+    <div class="config-field col-span-2 field-aliases">
+      <div class="aliases-heading">
+        <span class="field-label" :title="MORE_CONFIG_META.aliases.title">
+          {{ MORE_CONFIG_META.aliases.label }}
+        </span>
+        <span
+          class="override-badge"
+          :class="{ active: isCatalogOverrideEnabled }"
+        >
+          {{ isCatalogOverrideEnabled ? '覆盖已开启' : '未开启覆盖' }}
+        </span>
+      </div>
+      <p class="override-notice" :class="{ active: isCatalogOverrideEnabled }">
+        {{ overrideNoticeText }}
+      </p>
       <ModelAliasList
         :id="aliasesListId"
         :model-value="modelAliases"
         :api-key="apiKey"
         :provider-url="providerUrl"
         :id-prefix="idPrefix"
+        :override-enabled="isCatalogOverrideEnabled"
         @update:model-value="emit('update:modelAliases', $event)"
         @fetched="fetchedModels = $event"
       />
-    </SettingItem>
+    </div>
   </div>
 </template>
 
 <style lang="scss" scoped>
+@use '../../styles/variables' as *;
+
 .more-config-fields-grid {
-  display: grid !important;
-  grid-template-columns: 1fr 1fr !important;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px $space-3;
   width: 100%;
   box-sizing: border-box;
+}
 
-  .field-model {
-    grid-column: 1 / 2;
-    min-width: 0;
+.config-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+
+  &.col-span-1 {
+    grid-column: span 1;
   }
 
-  .field-reasoning {
-    grid-column: 2 / 3;
-    min-width: 0;
-  }
-
-  .field-context-window {
-    grid-column: 1 / 2;
-    min-width: 0;
-  }
-
-  .field-auto-compact {
-    grid-column: 2 / 3;
-    min-width: 0;
-  }
-
-  .field-aliases {
+  &.col-span-2 {
     grid-column: 1 / -1;
-    min-width: 0;
+  }
+}
+
+.field-model {
+  grid-column: 1 / 2;
+}
+
+.field-reasoning {
+  grid-column: 2 / 3;
+}
+
+.field-context-window {
+  grid-column: 1 / 2;
+}
+
+.field-auto-compact {
+  grid-column: 2 / 3;
+}
+
+.field-aliases {
+  grid-column: 1 / -1;
+  margin-top: 0;
+  padding-top: 8px;
+  border-top: 1px solid $line-subtle;
+  gap: 4px;
+}
+
+.field-label {
+  font-size: $font-size-sm;
+  font-weight: 500;
+  line-height: 1.3;
+  color: $ink-secondary;
+  width: fit-content;
+
+  &[title]:not([title='']) {
+    cursor: help;
+  }
+}
+
+.aliases-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $space-2;
+}
+
+.override-badge {
+  font-size: $font-size-2xs;
+  font-weight: 500;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: $radius-pill;
+  color: $ink-tertiary;
+  background-color: $surface-subtle;
+  border: 1px solid $line-default;
+  white-space: nowrap;
+  flex-shrink: 0;
+
+  &.active {
+    color: $accent;
+    background-color: $accent-soft;
+    border-color: $accent-border;
+  }
+}
+
+.override-notice {
+  font-size: $font-size-xs;
+  line-height: 1.35;
+  color: $ink-tertiary;
+
+  &.active {
+    color: $ink-secondary;
   }
 }
 </style>

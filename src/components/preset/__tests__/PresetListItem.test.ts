@@ -11,7 +11,7 @@ describe('PresetListItem.vue component', () => {
     key: 'sk-test-abc',
   };
 
-  it('正确渲染预设名称和 URL', () => {
+  it('正确渲染预设名称、URL 与列表项可访问属性', () => {
     const wrapper = mount(PresetListItem, {
       props: {
         preset: mockPreset,
@@ -19,11 +19,14 @@ describe('PresetListItem.vue component', () => {
       },
     });
 
+    expect(wrapper.attributes('role')).toBe('listitem');
+    expect(wrapper.attributes('tabindex')).toBe('0');
+    expect(wrapper.attributes('aria-current')).toBeUndefined();
     expect(wrapper.find('.preset-name').text()).toBe('测试中转站');
     expect(wrapper.find('.preset-url').text()).toBe('https://api.example.com/v1');
   });
 
-  it('当处于激活状态时，包含 is-active 类但不渲染生效中标签和切换按钮', () => {
+  it('当处于激活状态时，包含 is-active 与 aria-current 且不渲染生效中标签和切换按钮', () => {
     const wrapper = mount(PresetListItem, {
       props: {
         preset: mockPreset,
@@ -32,6 +35,7 @@ describe('PresetListItem.vue component', () => {
     });
 
     expect(wrapper.classes()).toContain('is-active');
+    expect(wrapper.attributes('aria-current')).toBe('true');
     expect(wrapper.find('.active-pill').exists()).toBe(false);
     expect(wrapper.find('.btn-use').exists()).toBe(false);
   });
@@ -48,7 +52,7 @@ describe('PresetListItem.vue component', () => {
     expect(wrapper.find('.active-pill').exists()).toBe(false);
   });
 
-  it('单击整行应触发 select 事件，双击整行应触发 apply 事件', async () => {
+  it('单击整行或按回车/空格键应触发 select 事件，双击整行应触发 apply 事件', async () => {
     const wrapper = mount(PresetListItem, {
       props: {
         preset: mockPreset,
@@ -57,9 +61,12 @@ describe('PresetListItem.vue component', () => {
     });
 
     await wrapper.trigger('click');
-    expect(wrapper.emitted('select')).toBeTruthy();
+    expect(wrapper.emitted('select')).toHaveLength(1);
     expect(wrapper.emitted('select')?.[0]).toEqual([mockPreset]);
     expect(wrapper.emitted('apply')).toBeFalsy();
+
+    await wrapper.trigger('keydown.enter');
+    expect(wrapper.emitted('select')).toHaveLength(2);
 
     await wrapper.trigger('dblclick');
     expect(wrapper.emitted('apply')).toBeTruthy();
@@ -106,7 +113,7 @@ describe('PresetListItem.vue component', () => {
     expect(wrapper.emitted('apply')).toBeFalsy();
   });
 
-  it('点击编辑按钮应触发 edit 事件', async () => {
+  it('点击编辑按钮应触发 edit 事件并具备无障碍标签', async () => {
     const wrapper = mount(PresetListItem, {
       props: {
         preset: mockPreset,
@@ -114,7 +121,7 @@ describe('PresetListItem.vue component', () => {
       },
     });
 
-    const editBtn = wrapper.find('.btn-action-icon:not(.btn-delete)');
+    const editBtn = wrapper.find('[aria-label="编辑配置 测试中转站"]');
     expect(editBtn.exists()).toBe(true);
     await editBtn.trigger('click');
 
@@ -122,7 +129,7 @@ describe('PresetListItem.vue component', () => {
     expect(wrapper.emitted('edit')?.[0]).toEqual([mockPreset]);
   });
 
-  it('点击删除按钮应触发 delete 事件', async () => {
+  it('点击删除按钮应触发 delete 事件并具备无障碍标签', async () => {
     const wrapper = mount(PresetListItem, {
       props: {
         preset: mockPreset,
@@ -130,7 +137,7 @@ describe('PresetListItem.vue component', () => {
       },
     });
 
-    const deleteBtn = wrapper.find('.btn-delete');
+    const deleteBtn = wrapper.find('[aria-label="删除配置 测试中转站"]');
     expect(deleteBtn.exists()).toBe(true);
     await deleteBtn.trigger('click');
 

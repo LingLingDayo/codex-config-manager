@@ -1,47 +1,63 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import MoreConfigFields, { MORE_CONFIG_META } from '../MoreConfigFields.vue';
+import { useSettings, resetSettingsState } from '../../../composables/useSettings';
+
+vi.mock('../../../utils/modelFetcher', () => ({
+  fetchProviderModels: vi.fn().mockResolvedValue([]),
+  clearModelFetchCache: vi.fn(),
+  buildModelsUrl: vi.fn(),
+  parseModelList: vi.fn(),
+}));
 
 describe('MoreConfigFields.vue component', () => {
-  it('正确渲染 5 个核心配置项及其单一事实来源的标题与说明文本', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetSettingsState();
+  });
+
+  it('正确渲染 5 个无嵌套卡片的核心配置项及其单一事实来源的标题与说明文本', () => {
     const wrapper = mount(MoreConfigFields, {
       props: {
-        model: 'gpt-5.6-sol',
+        model: 'gpt-6.3-astra',
         reasoningEffort: 'medium',
         modelContextWindow: '272000',
         modelAutoCompactTokenLimit: '244800',
-        modelAliases: [{ slug: 'gpt-5.6-sol', display_name: '5.6 Sol' }],
+        modelAliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
       },
     });
 
-    const items = wrapper.findAll('.setting-item');
+    const items = wrapper.findAll('.config-field');
     expect(items.length).toBe(5);
 
-    // 检查字段标题与 tooltip 是否严格等于 MORE_CONFIG_META
-    expect(items[0].find('.item-label').text()).toBe(MORE_CONFIG_META.model.label);
-    expect(items[0].find('.item-label-wrap').attributes('title')).toBe(
-      MORE_CONFIG_META.model.title
-    );
+    // 标题不含英文括号后缀，且严格等于 MORE_CONFIG_META
+    expect(items[0].find('.field-label').text()).toBe(MORE_CONFIG_META.model.label);
+    expect(items[0].find('.field-label').text()).not.toContain('(');
+    expect(items[0].find('.field-label').attributes('title')).toBe(MORE_CONFIG_META.model.title);
 
-    expect(items[1].find('.item-label').text()).toBe(MORE_CONFIG_META.reasoningEffort.label);
-    expect(items[1].find('.item-label-wrap').attributes('title')).toBe(
+    expect(items[1].find('.field-label').text()).toBe(MORE_CONFIG_META.reasoningEffort.label);
+    expect(items[1].find('.field-label').text()).not.toContain('(');
+    expect(items[1].find('.field-label').attributes('title')).toBe(
       MORE_CONFIG_META.reasoningEffort.title
     );
 
-    expect(items[2].find('.item-label').text()).toBe(MORE_CONFIG_META.contextWindow.label);
-    expect(items[2].find('.item-label-wrap').attributes('title')).toBe(
+    expect(items[2].find('.field-label').text()).toBe(MORE_CONFIG_META.contextWindow.label);
+    expect(items[2].find('.field-label').text()).not.toContain('(');
+    expect(items[2].find('.field-label').attributes('title')).toBe(
       MORE_CONFIG_META.contextWindow.title
     );
 
-    expect(items[3].find('.item-label').text()).toBe(
+    expect(items[3].find('.field-label').text()).toBe(
       MORE_CONFIG_META.autoCompactTokenLimit.label
     );
-    expect(items[3].find('.item-label-wrap').attributes('title')).toBe(
+    expect(items[3].find('.field-label').text()).not.toContain('(');
+    expect(items[3].find('.field-label').attributes('title')).toBe(
       MORE_CONFIG_META.autoCompactTokenLimit.title
     );
 
-    expect(items[4].find('.item-label').text()).toBe(MORE_CONFIG_META.aliases.label);
-    expect(items[4].find('.item-label-wrap').attributes('title')).toBe(
+    expect(items[4].find('.field-label').text()).toBe(MORE_CONFIG_META.aliases.label);
+    expect(items[4].find('.field-label').text()).not.toContain('(');
+    expect(items[4].find('.field-label').attributes('title')).toBe(
       MORE_CONFIG_META.aliases.title
     );
   });
@@ -57,14 +73,32 @@ describe('MoreConfigFields.vue component', () => {
     const grid = wrapper.find('.more-config-fields-grid');
     expect(grid.exists()).toBe(true);
 
-    const modelField = wrapper.find('.field-model');
-    const reasoningField = wrapper.find('.field-reasoning');
-    const contextWindowField = wrapper.find('.field-context-window');
-    const autoCompactField = wrapper.find('.field-auto-compact');
-    expect(modelField.exists()).toBe(true);
-    expect(reasoningField.exists()).toBe(true);
-    expect(contextWindowField.exists()).toBe(true);
-    expect(autoCompactField.exists()).toBe(true);
+    expect(wrapper.find('.field-model').exists()).toBe(true);
+    expect(wrapper.find('.field-reasoning').exists()).toBe(true);
+    expect(wrapper.find('.field-context-window').exists()).toBe(true);
+    expect(wrapper.find('.field-auto-compact').exists()).toBe(true);
+  });
+
+  it('根据 modelCatalogOverride 或系统设置联动展示模型列表覆盖状态', async () => {
+    const { settings } = useSettings();
+    settings.value.use_model_catalog_override = false;
+
+    const wrapper = mount(MoreConfigFields, {
+      props: {
+        model: '',
+      },
+    });
+
+    expect(wrapper.find('.override-badge').text()).toBe('未开启覆盖');
+    expect(wrapper.find('.override-badge').classes()).not.toContain('active');
+    expect(wrapper.find('.override-notice').text()).toContain('系统设置未开启模型列表覆盖');
+    expect(wrapper.find('.model-alias-list').classes()).toContain('is-inactive-override');
+
+    await wrapper.setProps({ modelCatalogOverride: true });
+    expect(wrapper.find('.override-badge').text()).toBe('覆盖已开启');
+    expect(wrapper.find('.override-badge').classes()).toContain('active');
+    expect(wrapper.find('.override-notice').text()).toContain('6.3-astra 持续/ultra');
+    expect(wrapper.find('.model-alias-list').classes()).not.toContain('is-inactive-override');
   });
 
   it('输入自定义模型触发 update:model 与 update:modelValue 事件', async () => {
@@ -75,10 +109,10 @@ describe('MoreConfigFields.vue component', () => {
     });
 
     const input = wrapper.find<HTMLInputElement>('#custom-model-input');
-    await input.setValue('gpt-5.6-turbo');
+    await input.setValue('gpt-6.3-astra');
 
-    expect(wrapper.emitted('update:model')?.[0]).toEqual(['gpt-5.6-turbo']);
-    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['gpt-5.6-turbo']);
+    expect(wrapper.emitted('update:model')?.[0]).toEqual(['gpt-6.3-astra']);
+    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['gpt-6.3-astra']);
   });
 
   it('修改思考强度触发 update:reasoningEffort 事件', async () => {
@@ -88,11 +122,10 @@ describe('MoreConfigFields.vue component', () => {
       },
     });
 
-    // 展开下拉并选择 high
-    const arrow = wrapper.find('.btn-arrow');
+    const arrow = wrapper.find('.field-reasoning .btn-arrow');
     await arrow.trigger('click');
 
-    const options = wrapper.findAll('.dropdown-item');
+    const options = wrapper.findAll('.field-reasoning .dropdown-item');
     const highOption = options.find((opt) => opt.text().includes('high'));
     expect(highOption).toBeDefined();
     await highOption!.trigger('click');
@@ -103,7 +136,7 @@ describe('MoreConfigFields.vue component', () => {
   it('编辑模型别名触发 update:modelAliases 事件', async () => {
     const wrapper = mount(MoreConfigFields, {
       props: {
-        modelAliases: [{ slug: 'gpt-5.6-sol', display_name: 'Old Name' }],
+        modelAliases: [{ slug: 'gpt-6.3-astra', display_name: 'Old Name' }],
         apiKey: 'sk-test',
         providerUrl: 'https://api.example.com/v1',
       },
@@ -113,7 +146,7 @@ describe('MoreConfigFields.vue component', () => {
     await aliasInput.setValue('New Alias');
 
     expect(wrapper.emitted('update:modelAliases')?.[0]).toEqual([
-      [{ slug: 'gpt-5.6-sol', display_name: 'New Alias' }],
+      [{ slug: 'gpt-6.3-astra', display_name: 'New Alias' }],
     ]);
   });
 
@@ -143,7 +176,6 @@ describe('MoreConfigFields.vue component', () => {
     await contextInput.setValue('272abc000');
     expect(contextInput.element.value).toBe('272000');
     expect(wrapper.emitted('update:modelContextWindow')?.[0]).toEqual(['272000']);
-    // 填完上下文窗口后自动联动填入 0.9 倍压缩阈值
     expect(wrapper.emitted('update:modelAutoCompactTokenLimit')?.[0]).toEqual(['244800']);
 
     const compactInput = wrapper.find<HTMLInputElement>('#auto-compact-token-limit-input');

@@ -8,14 +8,58 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 :root {
+  color-scheme: dark;
+
+  // CSS 自定义属性镜像（供内联或动态样式读取）
+  --surface-canvas: #{$surface-canvas};
+  --surface-panel: #{$surface-panel};
+  --surface-modal: #{$surface-modal};
+  --surface-overlay: #{$surface-overlay};
+  --surface-subtle: #{$surface-subtle};
+  --surface-hover: #{$surface-hover};
+  --surface-active: #{$surface-active};
+  --surface-input: #{$surface-input};
+
+  --ink-primary: #{$ink-primary};
+  --ink-secondary: #{$ink-secondary};
+  --ink-tertiary: #{$ink-tertiary};
+  --ink-inverse: #{$ink-inverse};
+
+  --line-subtle: #{$line-subtle};
+  --line-default: #{$line-default};
+  --line-strong: #{$line-strong};
+  --line-focus: #{$line-focus};
+
+  --accent: #{$accent};
+  --accent-solid: #{$accent-solid};
+  --accent-soft: #{$accent-soft};
+  --accent-ring: #{$accent-ring};
+
+  --cta-bg: #{$cta-bg};
+  --cta-ink: #{$cta-ink};
+
+  --status-success: #{$status-success};
+  --status-warning: #{$status-warning};
+  --status-danger: #{$status-danger};
+
+  --ease-out: #{$ease-out};
+  --ease-drawer: #{$ease-drawer};
+  --duration-fast: #{$duration-fast};
+  --duration-base: #{$duration-base};
+  --duration-panel: #{$duration-panel};
+
   font-family: $font-family-base;
-  font-size: 13px;
-  color: $text-main;
-  background-color: $bg-primary;
+  font-size: $font-size-md;
+  line-height: 1.45;
+  color: $ink-primary;
+  background-color: $surface-canvas;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
   user-select: none;
 }
 
@@ -27,10 +71,20 @@ body {
   display: flex;
   justify-content: center;
   align-items: stretch;
-  background: radial-gradient(circle at top right, rgba(157, 78, 221, 0.18), transparent 55%),
-              radial-gradient(circle at bottom left, rgba(0, 210, 255, 0.12), transparent 55%),
-              $bg-primary;
+  background-color: $surface-canvas;
   overflow: hidden;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+input,
+textarea {
+  user-select: text;
 }
 
 #app {
@@ -38,7 +92,19 @@ body {
   height: 100%;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
-// 统一全局滚动条
+// 统一全局细滚动条
 @include custom-scrollbar;
+
+// 尊重系统减少动态效果偏好
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

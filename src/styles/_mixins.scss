@@ -1,12 +1,32 @@
 @use 'variables' as *;
 
-// 玻璃态卡片混入
+// 哑光精工面板混入（替代旧版毛玻璃卡片）
+@mixin surface-panel {
+  background-color: $surface-panel;
+  border: 1px solid $line-default;
+  border-radius: $radius-lg;
+  box-shadow: $shadow-panel;
+}
+
+// 兼容旧名称（建议后续统一使用 @include surface-panel）
 @mixin glass-card {
-  background: $bg-card;
-  backdrop-filter: blur(12px);
-  border: 1px solid $border-card;
-  border-radius: $border-radius-lg;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
+  @include surface-panel;
+}
+
+// 浮层（下拉菜单 / Popover）
+@mixin surface-overlay {
+  background-color: $surface-overlay;
+  border-radius: $radius-md;
+  box-shadow: $shadow-popover;
+}
+
+// 统一键盘焦点环
+@mixin focus-ring {
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px $accent-ring;
+    border-color: $line-focus;
+  }
 }
 
 // 按钮基础混入
@@ -15,58 +35,152 @@
   justify-content: center;
   align-items: center;
   gap: 6px;
-  border-radius: $border-radius-md;
-  font-weight: 600;
-  font-size: 0.82rem;
+  border-radius: $radius-sm;
+  font-weight: 500;
+  font-size: $font-size-sm;
+  line-height: 1;
   cursor: pointer;
   border: 1px solid transparent;
   outline: none;
   position: relative;
-  overflow: hidden;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    background-color $duration-fast $ease-out,
+    border-color $duration-fast $ease-out,
+    color $duration-fast $ease-out,
+    box-shadow $duration-fast $ease-out,
+    opacity $duration-fast $ease-out;
   user-select: none;
+  white-space: nowrap;
+
+  @include focus-ring;
+
+  &:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
 }
 
-// 输入框基础混入
+// 主行动按钮（高对比中性浅底深字，单一视觉焦点）
+@mixin button-primary-cta {
+  @include button-base;
+  background-color: $cta-bg;
+  color: $cta-ink;
+  border-color: transparent;
+  font-weight: 600;
+
+  &:hover:not(:disabled) {
+    background-color: $cta-bg-hover;
+  }
+
+  &:active:not(:disabled) {
+    background-color: $cta-bg-active;
+  }
+}
+
+// 次级实心按钮（保存 / 常规确认）
+@mixin button-secondary {
+  @include button-base;
+  background-color: $surface-subtle;
+  border-color: $line-default;
+  color: $ink-primary;
+
+  &:hover:not(:disabled) {
+    background-color: $surface-hover;
+    border-color: $line-strong;
+  }
+
+  &:active:not(:disabled) {
+    background-color: $surface-active;
+  }
+}
+
+// 幽灵按钮 / 纯图标按钮
+@mixin button-ghost {
+  @include button-base;
+  background-color: transparent;
+  border-color: transparent;
+  color: $ink-secondary;
+
+  &:hover:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.06);
+    color: $ink-primary;
+  }
+
+  &:active:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.1);
+  }
+}
+
+// 凹陷输入框基础混入
 @mixin input-base {
   width: 100%;
-  background-color: $bg-secondary;
-  border: 1px solid $border-color;
-  color: $text-main;
-  padding: 8px 12px;
-  border-radius: $border-radius-md;
-  font-size: 0.84rem;
+  background-color: $surface-input;
+  border: 1px solid $line-default;
+  color: $ink-primary;
+  padding: 7px 10px;
+  border-radius: $radius-sm;
+  font-size: $font-size-md;
+  line-height: 1.35;
   outline: none;
   font-family: inherit;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    background-color $duration-fast $ease-out,
+    border-color $duration-fast $ease-out,
+    box-shadow $duration-fast $ease-out;
 
   &::placeholder {
-    color: rgba($text-muted, 0.45);
-    font-size: 0.8rem;
+    color: $ink-tertiary;
+    font-size: $font-size-sm;
+  }
+
+  &:hover:not(:disabled):not(:focus) {
+    background-color: $surface-input-hover;
+    border-color: $line-strong;
   }
 
   &:focus {
-    border-color: $border-focus;
-    box-shadow: 0 0 0 3px rgba($accent-blue, 0.15);
-    background-color: $bg-tertiary;
+    background-color: $surface-input-focus;
+    border-color: $line-focus;
+    box-shadow: 0 0 0 2px $accent-ring;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 }
 
-// 滚动条样式混入
+// 无框平铺发丝线列表行（反卡片嵌套专用）
+@mixin hairline-row {
+  border-bottom: 1px solid $line-subtle;
+
+  &:last-child {
+    border-bottom: none;
+  }
+}
+
+// 单行省略
+@mixin text-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// 极细滚动条
 @mixin custom-scrollbar {
   &::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 5px;
+    height: 5px;
   }
   &::-webkit-scrollbar-track {
     background: transparent;
   }
   &::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.15);
-    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: $radius-pill;
 
     &:hover {
-      background: rgba(255, 255, 255, 0.25);
+      background: rgba(255, 255, 255, 0.22);
     }
   }
 }

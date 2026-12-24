@@ -8,10 +8,10 @@ describe('ModelAliasList.vue component', () => {
     vi.restoreAllMocks();
   });
 
-  it('未配置 key 或 url 时仅展示工具栏', () => {
+  it('未配置 key 或 url 时仅展示工具栏且不渲染原生 datalist', () => {
     const wrapper = mount(ModelAliasList, {
       props: {
-        modelValue: [{ slug: 'gpt-5.6-sol', display_name: '5.6 Sol' }],
+        modelValue: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
         autoFetch: false,
       },
     });
@@ -20,13 +20,14 @@ describe('ModelAliasList.vue component', () => {
     expect(wrapper.find('.list-head').exists()).toBe(false);
     expect(wrapper.find('.list-body').exists()).toBe(false);
     expect(wrapper.find('.list-empty').exists()).toBe(false);
+    expect(wrapper.find('datalist').exists()).toBe(false);
     expect(wrapper.findAll('.alias-row').length).toBe(0);
   });
 
-  it('渲染已有别名行并支持修改右侧别名', async () => {
+  it('渲染已有别名行、支持修改右侧别名且不包含原生 datalist', async () => {
     const wrapper = mount(ModelAliasList, {
       props: {
-        modelValue: [{ slug: 'gpt-5.6-sol', display_name: '5.6 Sol' }],
+        modelValue: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
         apiKey: 'sk-test',
         providerUrl: 'https://api.example.com/v1',
         autoFetch: false,
@@ -35,13 +36,35 @@ describe('ModelAliasList.vue component', () => {
 
     const slugInput = wrapper.find<HTMLInputElement>('input[id$="-slug"]');
     const aliasInput = wrapper.find<HTMLInputElement>('input[id$="-alias"]');
-    expect(slugInput.element.value).toBe('gpt-5.6-sol');
-    expect(aliasInput.element.value).toBe('5.6 Sol');
+    expect(slugInput.element.value).toBe('gpt-6.3-astra');
+    expect(slugInput.attributes('list')).toBeUndefined();
+    expect(wrapper.find('datalist').exists()).toBe(false);
+    expect(aliasInput.element.value).toBe('6.3 Astra');
 
-    await aliasInput.setValue('Sol Max');
+    await aliasInput.setValue('Astra Max');
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([
-      [{ slug: 'gpt-5.6-sol', display_name: 'Sol Max' }],
+      [{ slug: 'gpt-6.3-astra', display_name: 'Astra Max' }],
     ]);
+  });
+
+  it('overrideEnabled 为 false 时添加弱化样式类，重复模型 ID 时添加告警标记', () => {
+    const wrapper = mount(ModelAliasList, {
+      props: {
+        modelValue: [
+          { slug: 'gpt-6.3-astra', display_name: 'A' },
+          { slug: 'gpt-6.3-astra', display_name: 'B' },
+        ],
+        apiKey: 'sk-test',
+        providerUrl: 'https://api.example.com/v1',
+        autoFetch: false,
+        overrideEnabled: false,
+      },
+    });
+
+    expect(wrapper.find('.model-alias-list').classes()).toContain('is-inactive-override');
+    const slugInputs = wrapper.findAll('input[id$="-slug"]');
+    expect(slugInputs[0].classes()).toContain('is-duplicate');
+    expect(slugInputs[1].classes()).toContain('is-duplicate');
   });
 
   it('点击新增与删除应增删一行', async () => {
@@ -67,7 +90,7 @@ describe('ModelAliasList.vue component', () => {
   });
 
   it('展开时若已配置 key 与 url 应自动拉取并填入默认别名', async () => {
-    vi.spyOn(modelFetcher, 'fetchProviderModels').mockResolvedValue(['gpt-5.6-sol', 'glm-5.3']);
+    vi.spyOn(modelFetcher, 'fetchProviderModels').mockResolvedValue(['gpt-6.3-astra', 'glm-5.3']);
 
     const wrapper = mount(ModelAliasList, {
       props: {
@@ -82,23 +105,24 @@ describe('ModelAliasList.vue component', () => {
 
     expect(modelFetcher.fetchProviderModels).toHaveBeenCalledWith(
       'https://api.example.com/v1',
-      'sk-test'
+      'sk-test',
+      { forceRefresh: false }
     );
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([
       [
-        { slug: 'gpt-5.6-sol', display_name: 'gpt-5.6-sol' },
+        { slug: 'gpt-6.3-astra', display_name: 'gpt-6.3-astra' },
         { slug: 'glm-5.3', display_name: 'glm-5.3' },
       ],
     ]);
-    expect(wrapper.emitted('fetched')?.[0]).toEqual([['gpt-5.6-sol', 'glm-5.3']]);
+    expect(wrapper.emitted('fetched')?.[0]).toEqual([['gpt-6.3-astra', 'glm-5.3']]);
   });
 
   it('已有别名时自动拉取不会覆盖自定义名称', async () => {
-    vi.spyOn(modelFetcher, 'fetchProviderModels').mockResolvedValue(['gpt-5.6-sol', 'glm-5.3']);
+    vi.spyOn(modelFetcher, 'fetchProviderModels').mockResolvedValue(['gpt-6.3-astra', 'glm-5.3']);
 
     const wrapper = mount(ModelAliasList, {
       props: {
-        modelValue: [{ slug: 'gpt-5.6-sol', display_name: '5.6 Sol' }],
+        modelValue: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
         apiKey: 'sk-test',
         providerUrl: 'https://api.example.com/v1',
         autoFetch: true,
@@ -107,15 +131,17 @@ describe('ModelAliasList.vue component', () => {
 
     await flushPromises();
     expect(wrapper.emitted('update:modelValue')).toBeUndefined();
-    expect(wrapper.find<HTMLInputElement>('input[id$="-alias"]').element.value).toBe('5.6 Sol');
+    expect(wrapper.find<HTMLInputElement>('input[id$="-alias"]').element.value).toBe('6.3 Astra');
   });
 
-  it('刷新会把尚未存在的模型追加进列表', async () => {
-    vi.spyOn(modelFetcher, 'fetchProviderModels').mockResolvedValue(['gpt-5.6-sol', 'glm-5.3']);
+  it('手动刷新以 forceRefresh: true 拉取并把尚未存在的模型追加进列表', async () => {
+    const spy = vi
+      .spyOn(modelFetcher, 'fetchProviderModels')
+      .mockResolvedValue(['gpt-6.3-astra', 'glm-5.3']);
 
     const wrapper = mount(ModelAliasList, {
       props: {
-        modelValue: [{ slug: 'gpt-5.6-sol', display_name: '5.6 Sol' }],
+        modelValue: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
         apiKey: 'sk-test',
         providerUrl: 'https://api.example.com/v1',
         autoFetch: false,
@@ -126,15 +152,18 @@ describe('ModelAliasList.vue component', () => {
     await refreshBtn!.trigger('click');
     await flushPromises();
 
+    expect(spy).toHaveBeenCalledWith('https://api.example.com/v1', 'sk-test', {
+      forceRefresh: true,
+    });
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([
       [
-        { slug: 'gpt-5.6-sol', display_name: '5.6 Sol' },
+        { slug: 'gpt-6.3-astra', display_name: '6.3 Astra' },
         { slug: 'glm-5.3', display_name: 'glm-5.3' },
       ],
     ]);
   });
 
-  it('获取模型列表失败时正确展示错误信息且不包含中转站字样', async () => {
+  it('获取模型列表失败时正确展示错误信息且不包含中转站字样，切换站点后清空旧报错', async () => {
     vi.spyOn(modelFetcher, 'fetchProviderModels').mockRejectedValue(
       new Error('获取模型列表失败: Failed to fetch')
     );
@@ -154,6 +183,9 @@ describe('ModelAliasList.vue component', () => {
     expect(statusEl.classes()).toContain('error');
     expect(statusEl.text()).toBe('获取模型列表失败: Failed to fetch');
     expect(statusEl.text()).not.toContain('中转站');
+
+    await wrapper.setProps({ providerUrl: 'https://api.other.com/v1' });
+    expect(wrapper.find('.list-status').classes()).not.toContain('error');
   });
 
   it('获取到空模型列表时提示未获取到可用模型且不包含中转站字样', async () => {

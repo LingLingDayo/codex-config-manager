@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
+import { ChevronRight, Eye, EyeOff, X } from '@lucide/vue';
 import type { ModelAlias, PresetFormData } from '../types/config';
 import { cloneModelAliases, migrateLegacyDisplayName } from '../utils/modelAliases';
 import { useSettings } from '../composables/useSettings';
@@ -39,7 +40,12 @@ const formContextWindow = ref<string>('');
 const formAutoCompactTokenLimit = ref<string>('');
 const isMoreExpanded = ref<boolean>(false);
 const showKey = ref<boolean>(false);
+const validationError = ref<string>('');
+
+const modalDialogRef = ref<HTMLElement | null>(null);
 const nameInputRef = ref<HTMLInputElement | null>(null);
+const urlInputRef = ref<HTMLInputElement | null>(null);
+const keyInputRef = ref<HTMLInputElement | null>(null);
 
 const presetChips = PROVIDER_PRESETS;
 
@@ -62,7 +68,7 @@ const hasConfiguredMore = computed(() => {
 
 watch(
   () => props.visible,
-  (newVal) => {
+  async (newVal) => {
     if (newVal) {
       if (props.initialData) {
         formName.value = props.initialData.name;
@@ -95,20 +101,30 @@ watch(
       }
       showKey.value = false;
       isMoreExpanded.value = false;
-      setTimeout(() => {
+      validationError.value = '';
+      await nextTick();
+      if (props.visible) {
         nameInputRef.value?.focus();
-      }, 100);
+      }
     }
   },
   { immediate: true }
 );
 
+const clearValidationError = () => {
+  if (validationError.value) {
+    validationError.value = '';
+  }
+};
+
 const handleChipClick = (url: string) => {
   formUrl.value = url;
+  clearValidationError();
 };
 
 const handleUrlInput = () => {
   formUrl.value = applyStationAlias(formUrl.value);
+  clearValidationError();
 };
 
 const handleClose = () => {
@@ -116,14 +132,36 @@ const handleClose = () => {
 };
 
 const handleSubmit = () => {
+  const trimmedName = formName.value.trim();
+  const trimmedUrl = formUrl.value.trim();
+  const trimmedKey = formKey.value.trim();
+
+  if (!trimmedName) {
+    validationError.value = '请输入配置名称';
+    nameInputRef.value?.focus();
+    return;
+  }
+  if (!trimmedUrl) {
+    validationError.value = '请输入模型提供商地址';
+    urlInputRef.value?.focus();
+    return;
+  }
+  if (!trimmedKey) {
+    validationError.value = '请输入 API Key';
+    keyInputRef.value?.focus();
+    return;
+  }
+
   const parsedContextWindow = parseContextLimitInput(formContextWindow.value);
   if (!parsedContextWindow.valid) {
-    showToast('上下文窗口必须为大于 0 的整数', 'error');
+    validationError.value = '上下文窗口必须为大于 0 的整数';
+    showToast(validationError.value, 'error');
     return;
   }
   const parsedAutoCompactLimit = parseContextLimitInput(formAutoCompactTokenLimit.value);
   if (!parsedAutoCompactLimit.valid) {
-    showToast('自动压缩阈值必须为大于 0 的整数', 'error');
+    validationError.value = '自动压缩阈值必须为大于 0 的整数';
+    showToast(validationError.value, 'error');
     return;
   }
   if (
@@ -131,15 +169,17 @@ const handleSubmit = () => {
     parsedAutoCompactLimit.value !== null &&
     parsedAutoCompactLimit.value > parsedContextWindow.value
   ) {
-    showToast('自动压缩阈值不能超过上下文窗口', 'error');
+    validationError.value = '自动压缩阈值不能超过上下文窗口';
+    showToast(validationError.value, 'error');
     return;
   }
 
+  validationError.value = '';
   emit('save', {
     id: props.initialData?.id,
-    name: formName.value,
-    provider_url: formUrl.value,
-    key: formKey.value,
+    name: trimmedName,
+    provider_url: trimmedUrl,
+    key: trimmedKey,
     model: formModel.value.trim(),
     model_reasoning_effort: formReasoningEffort.value.trim(),
     model_aliases: cloneModelAliases(formAliases.value),
@@ -149,9 +189,18 @@ const handleSubmit = () => {
 };
 
 const handleKeyDown = (e: KeyboardEvent) => {
-  if (e.key === 'Escape' && props.visible) {
-    handleClose();
+  if (e.key !== 'Escape' || !props.visible || e.defaultPrevented) return;
+  if (document.querySelector('.confirm-backdrop, .settings-fullscreen-overlay')) {
+    return;
   }
+  const hasExpandedPopover = Boolean(
+    modalDialogRef.value?.querySelector(
+      '[role="combobox"][aria-expanded="true"], .model-select.is-open, .setting-select.is-open'
+    )
+  );
+  if (hasExpandedPopover) return;
+  e.preventDefault();
+  handleClose();
 };
 
 onMounted(() => {
@@ -164,68 +213,72 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="visible" class="modal-backdrop" @click.self="handleClose">
-    <div class="modal-dialog">
-      <div class="modal-header">
-        <h3>{{ title }}</h3>
-        <button type="button" class="modal-close-btn" title="关闭" @click="handleClose">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
+  <div
+    v-if="visible"
+    class="modal-backdrop preset-form-backdrop"
+    @click.self="handleClose"
+  >
+    <div
+      ref="modalDialogRef"
+      class="modal-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="preset-modal-title"
+    >
+      <header class="modal-header">
+        <h3 id="preset-modal-title">{{ title }}</h3>
+        <button
+          type="button"
+          class="modal-close-btn"
+          title="关闭 (Esc)"
+          aria-label="关闭"
+          @click="handleClose"
+        >
+          <X :size="15" :stroke-width="1.75" />
         </button>
-      </div>
+      </header>
 
       <form class="modal-form" @submit.prevent="handleSubmit">
         <div class="modal-body">
           <div class="input-group">
             <label for="modal-preset-name">
-              配置别名 / 命名 <span class="required">*</span>
+              配置名称 <span class="required" aria-hidden="true">*</span>
             </label>
             <input
               id="modal-preset-name"
               ref="nameInputRef"
               v-model="formName"
               type="text"
-              :placeholder="`例如：${DEFAULT_STATION_NAME} 主力站、个人备用、公司服务等`"
+              :placeholder="`例如：${DEFAULT_STATION_NAME} 主力、个人备用`"
               required
               autocomplete="off"
+              @input="clearValidationError"
             />
           </div>
 
           <div class="input-group">
-            <div class="input-label-row">
-              <label for="modal-preset-url">
-                模型提供商 <span class="required">*</span>
-              </label>
-            </div>
-            <!-- 快捷标签 -->
+            <label for="modal-preset-url">
+              模型提供商 <span class="required" aria-hidden="true">*</span>
+            </label>
             <div v-if="settings.show_provider_presets !== false" class="preset-chips">
-              <span
+              <button
                 v-for="chip in presetChips"
                 :key="chip.label"
+                type="button"
                 class="chip"
                 :class="{ active: isChipActive(chip.url) }"
+                :aria-pressed="isChipActive(chip.url)"
                 @click="handleChipClick(chip.url)"
               >
                 {{ chip.label }}
-              </span>
+              </button>
             </div>
             <input
               id="modal-preset-url"
+              ref="urlInputRef"
               v-model="formUrl"
               type="text"
-              :placeholder="`例如：${DEFAULT_STATION_URL} 或输入 '${DEFAULT_STATION_NAME}' 自动识别`"
+              :placeholder="`${DEFAULT_STATION_URL}（或输入 ${DEFAULT_STATION_NAME}）`"
               required
               autocomplete="off"
               @input="handleUrlInput"
@@ -233,77 +286,62 @@ onUnmounted(() => {
           </div>
 
           <div class="input-group">
-            <div class="input-label-row">
-              <label for="modal-preset-key">
-                API Key / Token <span class="required">*</span>
-              </label>
-            </div>
+            <label for="modal-preset-key">
+              API Key <span class="required" aria-hidden="true">*</span>
+            </label>
             <div class="password-wrapper">
               <input
                 id="modal-preset-key"
+                ref="keyInputRef"
                 v-model="formKey"
                 :type="showKey ? 'text' : 'password'"
-                placeholder="请输入中转站 API Key (如 sk-...)"
+                placeholder="sk-..."
                 required
                 autocomplete="off"
+                @input="clearValidationError"
               />
               <button
                 type="button"
                 class="icon-button"
                 :class="{ active: showKey }"
-                title="显示/隐藏 Key"
+                :title="showKey ? '隐藏 API Key' : '显示 API Key'"
+                :aria-label="showKey ? '隐藏 API Key' : '显示 API Key'"
+                :aria-pressed="showKey"
                 @click="showKey = !showKey"
               >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  width="15"
-                  height="15"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                  <circle cx="12" cy="12" r="3" />
-                </svg>
+                <EyeOff v-if="showKey" :size="14" :stroke-width="1.75" />
+                <Eye v-else :size="14" :stroke-width="1.75" />
               </button>
             </div>
           </div>
 
-          <!-- 更多配置折叠触发条 -->
+          <p v-if="validationError" class="validation-error" role="alert">
+            {{ validationError }}
+          </p>
+
           <div class="more-config-divider">
             <button
               type="button"
               class="more-config-toggle"
               :class="{ active: isMoreExpanded }"
+              :aria-expanded="isMoreExpanded"
               @click="isMoreExpanded = !isMoreExpanded"
             >
-              <div class="toggle-content">
-                <svg
+              <span class="toggle-content">
+                <ChevronRight
+                  :size="14"
+                  :stroke-width="2"
                   class="chevron-icon"
                   :class="{ rotated: isMoreExpanded }"
-                  xmlns="http://www.w3.org/2000/svg"
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2.5"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <polyline points="9 18 15 12 9 6" />
-                </svg>
+                  aria-hidden="true"
+                />
                 <span class="toggle-label">更多配置</span>
-                <span class="toggle-hint">(可选)</span>
-              </div>
+                <span class="toggle-hint">可选</span>
+              </span>
               <span v-if="hasConfiguredMore" class="configured-badge">已配置</span>
             </button>
           </div>
 
-          <!-- 更多配置展开内容 -->
           <Transition name="expand">
             <div v-if="isMoreExpanded" class="more-config-fields">
               <MoreConfigFields
@@ -315,17 +353,21 @@ onUnmounted(() => {
                 :api-key="formKey"
                 :provider-url="formUrl"
                 id-prefix="modal-preset"
+                @update:model-context-window="clearValidationError"
+                @update:model-auto-compact-token-limit="clearValidationError"
               />
             </div>
           </Transition>
         </div>
 
-        <div class="modal-actions">
-          <button type="button" class="btn btn-secondary" @click="handleClose">取消</button>
-          <button type="submit" class="btn btn-primary">
-            <span>保存配置</span>
+        <footer class="modal-actions">
+          <button type="button" class="btn btn-secondary" @click="handleClose">
+            取消
           </button>
-        </div>
+          <button type="submit" class="btn btn-primary">
+            保存配置
+          </button>
+        </footer>
       </form>
     </div>
   </div>
@@ -338,70 +380,52 @@ onUnmounted(() => {
 
 .modal-backdrop {
   position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(10px);
+  inset: 0;
+  background-color: $backdrop-scrim;
   display: flex;
   justify-content: center;
   align-items: center;
-  z-index: 1100;
-  padding: 12px;
-  animation: fadeIn 0.2s ease forwards;
+  z-index: $z-modal-form;
+  padding: $space-2;
+  animation: fadeIn $duration-fast $ease-out forwards;
 }
 
 .modal-dialog {
   width: 100%;
   max-width: 440px;
-  max-height: calc(100vh - 20px);
-  background: $bg-tertiary;
-  border: 1px solid $border-card;
-  border-radius: $border-radius-xl;
-  padding: 0;
+  max-height: calc(100vh - 16px);
+  background-color: $surface-modal;
+  border-radius: $radius-lg;
+  box-shadow: $shadow-modal;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
-  animation: scaleIn 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
   overflow: hidden;
+  animation: scaleIn $duration-base $ease-out forwards;
 }
 
 .modal-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid $border-color;
-  padding: 12px 18px 10px;
+  height: 38px;
+  padding: 0 $space-4;
+  border-bottom: 1px solid $line-subtle;
   flex-shrink: 0;
 
   h3 {
-    font-size: 0.94rem;
-    font-weight: 700;
-    color: $text-main;
-    background: $accent-gradient;
-    background-clip: text;
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
+    margin: 0;
+    font-size: $font-size-lg;
+    font-weight: 600;
+    color: $ink-primary;
+    letter-spacing: -0.01em;
   }
 }
 
 .modal-close-btn {
-  background: transparent;
-  border: none;
-  color: $text-muted;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 4px;
-  border-radius: $border-radius-sm;
-  transition: all 0.2s ease;
-
-  &:hover {
-    background: rgba(255, 255, 255, 0.1);
-    color: $text-main;
-  }
+  @include button-ghost;
+  width: 26px;
+  height: 26px;
+  padding: 0;
 }
 
 .modal-form {
@@ -416,63 +440,67 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px 18px;
+  padding: 9px $space-4;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 7px;
   @include custom-scrollbar;
 }
 
 .input-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 
   label {
-    font-size: 0.76rem;
-    font-weight: 600;
-    color: $text-muted;
+    font-size: $font-size-xs;
+    font-weight: 500;
+    color: $ink-secondary;
+    line-height: 1.3;
     width: fit-content;
-
-    &[title]:not([title='']) {
-      cursor: help;
-    }
   }
 
   .required {
-    color: $danger;
-    font-weight: bold;
+    color: $status-danger;
+    margin-left: 1px;
   }
 
   > input[type='text'] {
     @include input-base;
-    font-size: 0.82rem;
+    height: 30px;
+    padding: 0 10px;
+    font-size: $font-size-sm;
   }
 }
 
 .preset-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  line-height: 1.5;
-  margin-bottom: 2px;
+  gap: 4px;
+  margin-bottom: 1px;
 }
 
 .chip {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  padding: 3px 8px;
-  border-radius: $border-radius-sm;
-  font-size: 0.72rem;
-  color: $text-muted;
-  cursor: pointer;
-  transition: all 0.2s ease;
+  @include button-base;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: $radius-xs;
+  background-color: $surface-subtle;
+  border-color: $line-default;
+  font-size: $font-size-xs;
+  font-weight: 500;
+  color: $ink-secondary;
 
-  &:hover,
+  &:hover:not(:disabled) {
+    background-color: $surface-hover;
+    border-color: $line-strong;
+    color: $ink-primary;
+  }
+
   &.active {
-    background: rgba($accent-blue, 0.15);
-    border-color: $accent-blue;
-    color: $accent-blue;
+    background-color: $accent-soft;
+    border-color: $accent-border;
+    color: $accent;
   }
 }
 
@@ -482,41 +510,44 @@ onUnmounted(() => {
 
   input {
     @include input-base;
-    font-size: 0.82rem;
-    padding-right: 36px;
+    height: 30px;
+    padding: 0 34px 0 10px;
+    font-size: $font-size-sm;
+    font-family: $font-family-mono;
   }
 }
 
 .icon-button {
+  @include button-ghost;
   position: absolute;
-  right: 8px;
+  right: 4px;
   top: 50%;
   transform: translateY(-50%);
-  background: transparent;
-  border: none;
-  color: $text-muted;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 4px;
-  border-radius: $border-radius-sm;
-  transition: all 0.2s ease;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: $ink-tertiary;
+  border-radius: $radius-xs;
 
-  &:hover {
-    color: $text-main;
-    background: rgba(255, 255, 255, 0.05);
+  &:hover:not(:disabled) {
+    color: $ink-primary;
   }
 
   &.active {
-    color: $accent-blue;
+    color: $accent;
   }
 }
 
+.validation-error {
+  margin: 0;
+  font-size: $font-size-xs;
+  color: $status-danger;
+  line-height: 1.4;
+}
+
 .more-config-divider {
-  display: flex;
-  align-items: center;
-  margin: 1px 0;
+  border-top: 1px solid $line-subtle;
+  padding-top: 5px;
 }
 
 .more-config-toggle {
@@ -525,125 +556,93 @@ onUnmounted(() => {
   justify-content: space-between;
   width: 100%;
   background: transparent;
-  border: 1px dashed rgba(255, 255, 255, 0.12);
-  border-radius: $border-radius-sm;
-  padding: 5px 8px;
-  color: $text-muted;
+  border: none;
+  border-radius: $radius-xs;
+  padding: 2px;
+  color: $ink-secondary;
   cursor: pointer;
-  transition: all 0.2s ease;
+  outline: none;
+  transition: color $duration-fast $ease-out;
+  @include focus-ring;
 
-  &:hover {
-    background: rgba(255, 255, 255, 0.03);
-    border-color: rgba($accent-blue, 0.4);
-    color: $text-main;
-  }
-
+  &:hover,
   &.active {
-    background: rgba($accent-blue, 0.05);
-    border-color: rgba($accent-blue, 0.35);
-    color: $text-main;
+    color: $ink-primary;
   }
 }
 
 .toggle-content {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 0.76rem;
-  font-weight: 600;
+  font-size: $font-size-sm;
+  font-weight: 500;
 }
 
 .chevron-icon {
-  color: $text-muted;
-  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s ease;
+  color: $ink-tertiary;
+  transition:
+    transform $duration-fast $ease-out,
+    color $duration-fast $ease-out;
 
   &.rotated {
     transform: rotate(90deg);
-    color: $accent-blue;
+    color: $accent;
   }
 }
 
 .toggle-hint {
-  font-size: 0.7rem;
+  font-size: $font-size-xs;
   font-weight: 400;
-  color: $text-dim;
+  color: $ink-tertiary;
 }
 
 .configured-badge {
-  font-size: 0.68rem;
-  padding: 1px 6px;
-  border-radius: $border-radius-sm;
-  background: rgba($accent-blue, 0.12);
-  color: $accent-blue;
-  border: 1px solid rgba($accent-blue, 0.25);
+  font-size: $font-size-xs;
+  color: $accent;
   font-weight: 500;
 }
 
 .more-config-fields {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-
-.fields-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.flex-1 {
-  flex: 1;
-  min-width: 0;
+  gap: $space-2;
+  padding-top: 2px;
 }
 
 .expand-enter-active,
 .expand-leave-active {
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  overflow: hidden;
+  transition:
+    opacity $duration-fast $ease-out,
+    transform $duration-fast $ease-out;
 }
 
 .expand-enter-from,
 .expand-leave-to {
   opacity: 0;
-  transform: translateY(-6px);
+  transform: translateY(-4px);
 }
 
 .modal-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
-  padding: 10px 18px 12px;
-  border-top: 1px solid $border-color;
-  background: $bg-tertiary;
+  gap: $space-2;
+  padding: 8px $space-4;
+  border-top: 1px solid $line-subtle;
   flex-shrink: 0;
 }
 
 .btn {
-  @include button-base;
-  padding: 7px 15px;
+  height: 28px;
+  padding: 0 13px;
+  font-size: $font-size-sm;
 }
 
 .btn-primary {
-  background: $accent-gradient;
-  color: #fff;
-  border: none;
-  outline: none;
-  box-shadow: 0 2px 10px rgba($accent-blue, 0.25);
-
-  &:hover {
-    filter: brightness(1.08);
-  }
+  @include button-primary-cta;
 }
 
 .btn-secondary {
-  background-color: rgba(255, 255, 255, 0.04);
-  border: 1px solid $border-color;
-  color: $text-muted;
-
-  &:hover {
-    border-color: rgba(255, 255, 255, 0.2);
-    color: $text-main;
-    background-color: rgba(255, 255, 255, 0.08);
-  }
+  @include button-secondary;
 }
 </style>

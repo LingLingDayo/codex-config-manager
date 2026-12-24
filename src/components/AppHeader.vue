@@ -1,60 +1,60 @@
 <script setup lang="ts">
+import { Settings } from '@lucide/vue';
+
 defineProps<{
   isEnabled: boolean;
+  version?: string;
 }>();
 
 const emit = defineEmits<{
   (e: 'open-settings'): void;
+  (e: 'open-github'): void;
 }>();
 </script>
 
 <template>
   <header class="app-header">
     <div class="title-brand-wrapper">
-      <img src="../assets/logo_minimal.png" alt="Codex Logo" class="app-logo" />
+      <div class="logo-frame">
+        <img src="../assets/logo_minimal.png" alt="Codex 图标" class="app-logo" />
+      </div>
       <div class="title-group">
-        <h1>Codex 配置助手</h1>
+        <div class="title-row">
+          <h1>Codex 配置助手</h1>
+          <span
+            v-if="version"
+            class="app-version"
+            :title="`当前版本: ${version} (点击前往 GitHub)`"
+            role="button"
+            tabindex="0"
+            @click="emit('open-github')"
+            @keydown.enter="emit('open-github')"
+            @keydown.space.prevent="emit('open-github')"
+          >{{ version }}</span>
+        </div>
         <p class="subtitle">多模型与中转预设，即时切换</p>
       </div>
     </div>
 
-    <!-- 头部右侧操作组 -->
+    <!-- 头部右侧状态与系统设置入口 -->
     <div class="header-right-actions">
-      <!-- 状态指示胶囊 -->
       <div
         class="status-indicator"
         :class="{ active: isEnabled, inactive: !isEnabled }"
-        :title="isEnabled ? 'API 接口已启用' : '未启用 API 接口'"
+        :title="isEnabled ? '中转 API 接口已启用' : '当前未启用中转 API'"
       >
-        <span class="status-dot"></span>
+        <span class="status-dot" aria-hidden="true"></span>
         <span class="status-text">{{ isEnabled ? 'API 已启用' : '未启用' }}</span>
       </div>
 
-      <!-- 右上角纯 Icon 设置按钮 -->
       <button
         type="button"
         class="btn-header-settings"
-        title="偏好设置"
-        aria-label="偏好设置"
+        title="系统设置"
+        aria-label="系统设置"
         @click="emit('open-settings')"
       >
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="15"
-          height="15"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          class="settings-icon"
-        >
-          <circle cx="12" cy="12" r="3" />
-          <path
-            d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"
-          />
-        </svg>
+        <Settings :size="15" :stroke-width="1.75" />
       </button>
     </div>
   </header>
@@ -62,17 +62,16 @@ const emit = defineEmits<{
 
 <style lang="scss" scoped>
 @use '../styles/variables' as *;
-@use '../styles/animations' as *;
 @use '../styles/mixins' as *;
 
 .app-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid $border-color;
-  padding-bottom: 11px;
+  border-bottom: 1px solid $line-subtle;
+  padding-bottom: 10px;
   flex-shrink: 0;
-  gap: 10px;
+  gap: $space-3;
 }
 
 .title-brand-wrapper {
@@ -82,36 +81,80 @@ const emit = defineEmits<{
   min-width: 0;
 }
 
-.app-logo {
-  width: 32px;
-  height: 32px;
-  object-fit: contain;
-  border-radius: $border-radius-md;
+.logo-frame {
+  width: 28px;
+  height: 28px;
+  border-radius: $radius-sm;
+  border: 1px solid $line-default;
+  overflow: hidden;
   flex-shrink: 0;
+  background-color: $surface-panel;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.app-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: saturate(0.75) brightness(0.95);
 }
 
 .title-group {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
 
   h1 {
-    font-size: 1.15rem;
-    font-weight: 700;
-    letter-spacing: -0.4px;
-    background: $accent-gradient;
-    background-clip: text;
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    margin-bottom: 1px;
+    font-size: $font-size-xl;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+    color: $ink-primary;
     white-space: nowrap;
+  }
+}
+
+.app-version {
+  font-size: $font-size-2xs;
+  line-height: 1;
+  font-family: $font-family-mono;
+  color: $ink-tertiary;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+  cursor: pointer;
+  border-radius: $radius-xs;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 1px solid transparent;
+  transition:
+    color $duration-fast $ease-out,
+    background-color $duration-fast $ease-out,
+    border-color $duration-fast $ease-out,
+    box-shadow $duration-fast $ease-out;
+
+  &:hover {
+    color: $ink-primary;
+    background-color: rgba(255, 255, 255, 0.06);
   }
 
-  .subtitle {
-    font-size: 0.72rem;
-    color: $text-muted;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+  @include focus-ring;
+}
+
+.subtitle {
+  font-size: $font-size-xs;
+  line-height: 1.3;
+  color: $ink-tertiary;
+  @include text-ellipsis;
 }
 
 .header-right-actions {
@@ -122,76 +165,62 @@ const emit = defineEmits<{
 }
 
 .status-indicator {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  background: rgba($bg-secondary, 0.85);
-  backdrop-filter: blur(8px);
-  border: 1px solid $border-color;
-  padding: 3px 8px;
-  border-radius: $border-radius-round;
+  height: 24px;
+  padding: 0 8px;
   gap: 5px;
-  font-size: 0.68rem;
+  border-radius: $radius-pill;
+  background-color: $surface-panel;
+  border: 1px solid $line-default;
+  font-size: $font-size-xs;
   font-weight: 500;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  line-height: 1;
+  color: $ink-secondary;
+  white-space: nowrap;
 
   .status-dot {
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background-color: $text-dim;
+    background-color: $ink-disabled;
     flex-shrink: 0;
   }
 
   &.active {
+    color: $ink-primary;
+
     .status-dot {
-      background-color: $success;
-      box-shadow: 0 0 6px $success;
-      animation: pulse 2s infinite;
+      background-color: $status-success;
     }
   }
 
   &.inactive {
+    color: $ink-secondary;
+
     .status-dot {
-      background-color: $text-dim;
-      box-shadow: none;
+      background-color: $ink-disabled;
     }
   }
 }
 
-// 右上角纯图标设置按钮
 .btn-header-settings {
-  width: 27px;
-  height: 27px;
+  @include button-ghost;
+  width: 28px;
+  height: 28px;
   padding: 0;
-  border-radius: $border-radius-sm;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: $text-muted;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  outline: none;
-  transition: all 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+  border-radius: $radius-sm;
+  color: $ink-secondary;
+  flex-shrink: 0;
 
-  .settings-icon {
-    transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s ease;
+  &:hover:not(:disabled) {
+    background-color: $surface-hover;
+    border-color: $line-default;
+    color: $ink-primary;
   }
 
-  &:hover {
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba($accent-blue, 0.4);
-    color: $text-main;
-    box-shadow: 0 0 8px rgba(0, 0, 0, 0.3);
-
-    .settings-icon {
-      color: $accent-blue;
-      transform: rotate(45deg);
-    }
-  }
-
-  &:active {
-    transform: scale(0.94);
+  &:active:not(:disabled) {
+    background-color: $surface-active;
   }
 }
 </style>

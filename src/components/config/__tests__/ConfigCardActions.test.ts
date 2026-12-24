@@ -18,6 +18,8 @@ describe('ConfigCardActions.vue component', () => {
 
     expect(primaryBtn.exists()).toBe(true);
     expect(primaryBtn.text()).toContain('保存配置');
+    expect(primaryBtn.classes()).not.toContain('is-dirty');
+    expect(wrapper.find('.dirty-dot').exists()).toBe(false);
 
     expect(launchBtn.exists()).toBe(true);
     expect(launchBtn.text()).toContain('启动 Codex');
@@ -25,24 +27,42 @@ describe('ConfigCardActions.vue component', () => {
 
     expect(moreBtn.exists()).toBe(true);
     expect(moreBtn.attributes('title')).toBe('更多配置');
+    expect(moreBtn.attributes('aria-label')).toBe('更多配置');
 
     expect(restoreBtn.exists()).toBe(true);
     expect(restoreBtn.attributes('title')).toBe('恢复默认配置（清除中转配置，恢复后将变成使用账号登录）');
   });
 
-  it('isLoading 状态下保存配置按钮被禁用且文案变化', () => {
+  it('isDirty 为 true 且非加载态时保存按钮展示未保存圆点提示', () => {
+    const wrapper = mount(ConfigCardActions, {
+      props: {
+        isLoading: false,
+        isDirty: true,
+      },
+    });
+
+    const primaryBtn = wrapper.find('button[type="submit"].btn-primary');
+    expect(primaryBtn.classes()).toContain('is-dirty');
+    expect(primaryBtn.attributes('title')).toBe('存在未保存的更改，点击保存当前配置');
+    expect(wrapper.find('.dirty-dot').exists()).toBe(true);
+  });
+
+  it('isLoading 状态下保存配置按钮被禁用、文案变化且隐藏未保存圆点', () => {
     const wrapper = mount(ConfigCardActions, {
       props: {
         isLoading: true,
+        isDirty: true,
       },
     });
 
     const primaryBtn = wrapper.find('button[type="submit"].btn-primary');
     expect(primaryBtn.attributes('disabled')).toBeDefined();
     expect(primaryBtn.text()).toContain('保存中...');
+    expect(primaryBtn.classes()).not.toContain('is-dirty');
+    expect(wrapper.find('.dirty-dot').exists()).toBe(false);
   });
 
-  it('isLaunching 状态下启动按钮被禁用且文案变化', () => {
+  it('isLaunching 状态下启动按钮被禁用、文案变化且不附加呼吸动画类', () => {
     const wrapper = mount(ConfigCardActions, {
       props: {
         isLaunching: true,
@@ -51,6 +71,7 @@ describe('ConfigCardActions.vue component', () => {
 
     const launchBtn = wrapper.find('.btn-launch');
     expect(launchBtn.attributes('disabled')).toBeDefined();
+    expect(launchBtn.classes()).not.toContain('launching');
     expect(launchBtn.text()).toContain('重启中...');
   });
 

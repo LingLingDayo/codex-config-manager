@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { X } from '@lucide/vue';
+
 const props = withDefaults(
   defineProps<{
     modelValue: string;
@@ -8,6 +10,7 @@ const props = withDefaults(
     clearable?: boolean;
     id?: string;
     title?: string;
+    ariaLabel?: string;
     inputmode?: 'text' | 'numeric' | 'decimal';
     digitsOnly?: boolean;
     max?: number | null;
@@ -61,6 +64,7 @@ const handleClear = () => {
       :placeholder="placeholder"
       :disabled="disabled"
       :title="title"
+      :aria-label="ariaLabel"
       :inputmode="inputmode"
       class="setting-input"
       autocomplete="off"
@@ -72,22 +76,10 @@ const handleClear = () => {
       type="button"
       class="btn-clear"
       title="清空"
+      aria-label="清空"
       @click="handleClear"
     >
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        width="13"
-        height="13"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <line x1="18" y1="6" x2="6" y2="18" />
-        <line x1="6" y1="6" x2="18" y2="18" />
-      </svg>
+      <X :size="13" :stroke-width="1.75" />
     </button>
   </div>
 </template>
@@ -103,37 +95,33 @@ const handleClear = () => {
   width: 100%;
 
   &.disabled {
-    opacity: 0.6;
+    opacity: 0.55;
     pointer-events: none;
   }
 }
 
 .setting-input {
   @include input-base;
-  padding-right: 28px;
-  font-size: 0.82rem;
+  height: 32px;
+  padding: 0 30px 0 10px;
+  font-size: $font-size-sm;
   font-family: $font-family-mono;
 }
 
 .btn-clear {
+  @include button-ghost;
   position: absolute;
-  right: 6px;
+  right: 4px;
   top: 50%;
   transform: translateY(-50%);
-  background: transparent;
-  border: none;
-  color: $text-muted;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-  border-radius: $border-radius-sm;
-  transition: all 0.2s ease;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: $ink-tertiary;
+  border-radius: $radius-xs;
 
-  &:hover {
-    color: $text-main;
-    background: rgba(255, 255, 255, 0.1);
+  &:hover:not(:disabled) {
+    color: $ink-primary;
   }
 }
 </style>

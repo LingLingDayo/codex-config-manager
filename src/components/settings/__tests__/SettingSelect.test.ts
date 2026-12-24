@@ -9,9 +9,10 @@ describe('SettingSelect.vue component', () => {
     { label: 'high', value: 'high', description: '高思考强度' },
   ];
 
-  it('正常渲染初始值与 placeholder', () => {
+  it('正常渲染初始值、placeholder 并把 id 透传到 input', () => {
     const wrapper = mount(SettingSelect, {
       props: {
+        id: 'reasoning-select',
         modelValue: 'medium',
         options: sampleOptions,
         placeholder: '请选择思考强度',
@@ -20,6 +21,9 @@ describe('SettingSelect.vue component', () => {
 
     const input = wrapper.find('input.select-input');
     expect(input.exists()).toBe(true);
+    expect(input.attributes('id')).toBe('reasoning-select');
+    expect(input.attributes('role')).toBe('combobox');
+    expect(input.attributes('aria-expanded')).toBe('false');
     expect((input.element as HTMLInputElement).value).toBe('medium');
     expect(input.attributes('placeholder')).toBe('请选择思考强度');
   });
@@ -38,11 +42,32 @@ describe('SettingSelect.vue component', () => {
     await arrowBtn.trigger('click');
 
     expect(wrapper.find('.select-dropdown-menu').exists()).toBe(true);
+    expect(wrapper.find('input.select-input').attributes('aria-expanded')).toBe('true');
     const items = wrapper.findAll('.dropdown-item');
     expect(items.length).toBe(3);
     expect(items[0].text()).toContain('low');
     expect(items[0].text()).toContain('低思考强度');
     expect(items[0].classes()).toContain('active');
+    expect(items[0].attributes('aria-selected')).toBe('true');
+  });
+
+  it('支持方向键高亮并使用 Enter 选中选项', async () => {
+    const wrapper = mount(SettingSelect, {
+      props: {
+        modelValue: 'low',
+        options: sampleOptions,
+      },
+    });
+
+    await wrapper.trigger('keydown', { key: 'ArrowDown' });
+    expect(wrapper.find('.select-dropdown-menu').exists()).toBe(true);
+
+    await wrapper.trigger('keydown', { key: 'ArrowDown' });
+    await wrapper.trigger('keydown', { key: 'Enter' });
+
+    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['medium']);
+    expect(wrapper.emitted('change')?.[0]).toEqual(['medium']);
+    expect(wrapper.find('.select-dropdown-menu').exists()).toBe(false);
   });
 
   it('点击下拉选项时应触发 update:modelValue 与 change 并收起菜单', async () => {
@@ -56,7 +81,7 @@ describe('SettingSelect.vue component', () => {
     await wrapper.find('.btn-arrow').trigger('click');
     const items = wrapper.findAll('.dropdown-item');
 
-    await items[2].trigger('click'); // 点击 'high'
+    await items[2].trigger('click');
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['high']);
     expect(wrapper.emitted('change')?.[0]).toEqual(['high']);
     expect(wrapper.find('.select-dropdown-menu').exists()).toBe(false);
@@ -74,7 +99,6 @@ describe('SettingSelect.vue component', () => {
     const input = wrapper.find('input.select-input');
     await input.trigger('click');
 
-    // 依然不展示下拉列表
     expect(wrapper.find('.select-dropdown-menu').exists()).toBe(false);
   });
 
@@ -92,7 +116,6 @@ describe('SettingSelect.vue component', () => {
 
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['custom-effort-123']);
     expect(wrapper.emitted('change')?.[0]).toEqual(['custom-effort-123']);
-    // 键入时不应该自动弹出下拉菜单
     expect(wrapper.find('.select-dropdown-menu').exists()).toBe(false);
   });
 
@@ -154,7 +177,6 @@ describe('SettingSelect.vue component', () => {
     await wrapper.find('.btn-arrow').trigger('click');
     expect(wrapper.find('.select-dropdown-menu').exists()).toBe(true);
 
-    // 触发全局 pointerdown
     window.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     await wrapper.vm.$nextTick();
 

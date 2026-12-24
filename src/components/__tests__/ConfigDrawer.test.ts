@@ -1,8 +1,25 @@
-import { describe, it, expect } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { enableAutoUnmount, mount } from '@vue/test-utils';
 import ConfigDrawer from '../ConfigDrawer.vue';
 
+enableAutoUnmount(afterEach);
+
+vi.mock('../../utils/modelFetcher', () => ({
+  fetchProviderModels: vi.fn().mockResolvedValue([]),
+  clearModelFetchCache: vi.fn(),
+  buildModelsUrl: vi.fn(),
+  parseModelList: vi.fn(),
+}));
+
 describe('ConfigDrawer.vue component', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
   it('visible 为 false 时不显示抽屉', () => {
     const wrapper = mount(ConfigDrawer, {
       props: {
@@ -15,26 +32,31 @@ describe('ConfigDrawer.vue component', () => {
     expect(wrapper.find('.drawer-panel').exists()).toBe(false);
   });
 
-  it('visible 为 true 时渲染两列网格布局且别名列表占满整行', () => {
+  it('visible 为 true 时渲染无嵌套卡片的两列配置网格且模型列表占满整行', () => {
     const wrapper = mount(ConfigDrawer, {
       props: {
         visible: true,
-        modelValue: 'gpt-5.6-sol',
-        reasoningEffort: 'medium',
-        modelAliases: [{ slug: 'gpt-5.6-sol', display_name: '5.6 Sol' }],
+        modelValue: 'gpt-6.3-astra',
+        reasoningEffort: 'persistent',
+        modelContextWindow: '272000',
+        modelAutoCompactTokenLimit: '244800',
+        modelAliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
         apiKey: 'sk-test',
         providerUrl: 'https://api.example.com/v1',
+        modelCatalogOverride: false,
       },
       attachTo: document.body,
     });
 
     const panel = document.body.querySelector('.drawer-panel');
     expect(panel).not.toBeNull();
+    expect(panel?.getAttribute('role')).toBe('dialog');
+    expect(panel?.getAttribute('aria-modal')).toBe('true');
 
     const drawerContent = document.body.querySelector('.drawer-content');
     expect(drawerContent).not.toBeNull();
 
-    const items = document.body.querySelectorAll('.setting-item');
+    const items = document.body.querySelectorAll('.config-field');
     expect(items.length).toBe(5);
     expect(items[0].classList.contains('col-span-1')).toBe(true);
     expect(items[1].classList.contains('col-span-1')).toBe(true);
@@ -46,12 +68,58 @@ describe('ConfigDrawer.vue component', () => {
       'input[id$="-alias"]'
     ) as HTMLInputElement;
     expect(aliasInput).not.toBeNull();
-    expect(aliasInput.value).toBe('5.6 Sol');
+    expect(aliasInput.value).toBe('6.3 Astra');
 
     wrapper.unmount();
   });
 
-  it('点击关闭按钮应触发 close 事件', async () => {
+  it('根据 modelCatalogOverride 清晰提示模型列表覆盖开关语义', () => {
+    const offWrapper = mount(ConfigDrawer, {
+      props: {
+        visible: true,
+        modelValue: '',
+        modelCatalogOverride: false,
+      },
+      attachTo: document.body,
+    });
+
+    expect(document.body.querySelector('.override-badge')?.textContent).toContain('未开启覆盖');
+    expect(document.body.querySelector('.override-notice')?.textContent).toContain(
+      '系统设置未开启模型列表覆盖'
+    );
+    offWrapper.unmount();
+
+    const onWrapper = mount(ConfigDrawer, {
+      props: {
+        visible: true,
+        modelValue: '',
+        modelCatalogOverride: true,
+      },
+      attachTo: document.body,
+    });
+
+    expect(document.body.querySelector('.override-badge')?.textContent).toContain('覆盖已开启');
+    expect(document.body.querySelector('.override-notice')?.textContent).toContain(
+      '6.3-astra 持续/ultra'
+    );
+    onWrapper.unmount();
+  });
+
+  it('isDirty 为 true 时在抽屉头部显示未保存提示', () => {
+    const wrapper = mount(ConfigDrawer, {
+      props: {
+        visible: true,
+        modelValue: '',
+        isDirty: true,
+      },
+      attachTo: document.body,
+    });
+
+    expect(document.body.querySelector('.drawer-dirty-hint')?.textContent).toContain('未保存');
+    wrapper.unmount();
+  });
+
+  it('点击关闭按钮或按 Esc 键应触发 close 事件', async () => {
     const wrapper = mount(ConfigDrawer, {
       props: {
         visible: true,
@@ -62,10 +130,35 @@ describe('ConfigDrawer.vue component', () => {
 
     const closeBtn = document.body.querySelector('.btn-drawer-close') as HTMLButtonElement;
     expect(closeBtn).not.toBeNull();
+    expect(closeBtn.getAttribute('aria-label')).toBe('关闭更多配置抽屉');
+
     closeBtn.click();
     await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('close')?.length).toBe(1);
 
-    expect(wrapper.emitted('close')).toBeTruthy();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('close')?.length).toBe(2);
+
+    wrapper.unmount();
+  });
+
+  it('抽屉内存在展开的下拉浮层时，按 Esc 不应直接关闭抽屉', async () => {
+    const wrapper = mount(ConfigDrawer, {
+      props: {
+        visible: true,
+        modelValue: 'gpt-6.3-astra',
+      },
+      attachTo: document.body,
+    });
+
+    const input = document.body.querySelector('#custom-model-input') as HTMLInputElement;
+    input.setAttribute('aria-expanded', 'true');
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.emitted('close')).toBeFalsy();
+
     wrapper.unmount();
   });
 
@@ -81,19 +174,19 @@ describe('ConfigDrawer.vue component', () => {
 
     const modelInput = document.body.querySelector('#custom-model-input') as HTMLInputElement;
     expect(modelInput).not.toBeNull();
-    modelInput.value = 'gpt-5.6-sol';
+    modelInput.value = 'gpt-6.3-astra';
     modelInput.dispatchEvent(new Event('input'));
     await wrapper.vm.$nextTick();
 
-    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['gpt-5.6-sol']);
+    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['gpt-6.3-astra']);
 
     const effortInput = document.body.querySelector('.select-input') as HTMLInputElement;
     expect(effortInput).not.toBeNull();
-    effortInput.value = 'high';
+    effortInput.value = 'persistent';
     effortInput.dispatchEvent(new Event('input'));
     await wrapper.vm.$nextTick();
 
-    expect(wrapper.emitted('update:reasoningEffort')?.[0]).toEqual(['high']);
+    expect(wrapper.emitted('update:reasoningEffort')?.[0]).toEqual(['persistent']);
 
     wrapper.unmount();
   });
@@ -102,8 +195,8 @@ describe('ConfigDrawer.vue component', () => {
     const wrapper = mount(ConfigDrawer, {
       props: {
         visible: true,
-        modelValue: 'gpt-5.6-sol',
-        modelAliases: [{ slug: 'gpt-5.6-sol', display_name: '' }],
+        modelValue: 'gpt-6.3-astra',
+        modelAliases: [{ slug: 'gpt-6.3-astra', display_name: '' }],
         apiKey: 'sk-test',
         providerUrl: 'https://api.example.com/v1',
       },
@@ -114,12 +207,12 @@ describe('ConfigDrawer.vue component', () => {
       'input[id$="-alias"]'
     ) as HTMLInputElement;
     expect(aliasInput).not.toBeNull();
-    aliasInput.value = '5.6 Sol';
+    aliasInput.value = '6.3 Astra';
     aliasInput.dispatchEvent(new Event('input'));
     await wrapper.vm.$nextTick();
 
     expect(wrapper.emitted('update:modelAliases')?.[0]).toEqual([
-      [{ slug: 'gpt-5.6-sol', display_name: '5.6 Sol' }],
+      [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
     ]);
 
     wrapper.unmount();
@@ -129,7 +222,7 @@ describe('ConfigDrawer.vue component', () => {
     const wrapper = mount(ConfigDrawer, {
       props: {
         visible: true,
-        modelValue: 'gpt-6-sol',
+        modelValue: 'gpt-6.3-astra',
         modelContextWindow: '',
         modelAutoCompactTokenLimit: '',
       },

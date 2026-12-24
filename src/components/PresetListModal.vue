@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { Plus, X } from '@lucide/vue';
 import type { CodexConfig, PresetConfig } from '../types/config';
+import { useSettings } from '../composables/useSettings';
 import { isPresetActive as matchPresetActive } from '../utils/preset';
 import { usePresetDragReorder } from '../composables/usePresetDragReorder';
 import PresetListItem from './preset/PresetListItem.vue';
@@ -22,6 +24,7 @@ const emit = defineEmits<{
   (e: 'reorder-presets', fromIndex: number, toIndex: number): void;
 }>();
 
+const { settings } = useSettings();
 const presetListRef = ref<HTMLElement | null>(null);
 
 const {
@@ -39,17 +42,27 @@ const {
 });
 
 const isPresetActive = (preset: PresetConfig): boolean => {
-  return matchPresetActive(preset, props.currentConfig);
+  return matchPresetActive(preset, props.currentConfig, {
+    compareAliases: Boolean(settings.value.use_model_catalog_override),
+  });
 };
 
 const handleKeyDown = (e: KeyboardEvent) => {
-  if (e.key === 'Escape' && props.visible) {
-    if (isDragging.value) {
-      cancelDrag();
-      return;
-    }
-    emit('close');
+  if (e.key !== 'Escape' || !props.visible || e.defaultPrevented) return;
+  if (isDragging.value) {
+    e.preventDefault();
+    cancelDrag();
+    return;
   }
+  if (
+    document.querySelector(
+      '.confirm-backdrop, .settings-fullscreen-overlay, .preset-form-backdrop'
+    )
+  ) {
+    return;
+  }
+  e.preventDefault();
+  emit('close');
 };
 
 watch(
@@ -72,83 +85,54 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="visible" class="modal-backdrop" @click.self="emit('close')">
-    <div class="modal-dialog">
-      <!-- 头部 -->
-      <div class="modal-header">
+  <div
+    v-if="visible"
+    class="modal-backdrop preset-list-backdrop"
+    @click.self="emit('close')"
+  >
+    <div
+      class="modal-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="preset-list-title"
+    >
+      <header class="modal-header">
         <div class="title-group">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            class="header-icon"
-          >
-            <rect width="18" height="18" x="3" y="3" rx="2" />
-            <path d="M9 3v18" />
-            <path d="m14 9 3 3-3 3" />
-          </svg>
-          <h3>配置列表</h3>
+          <h3 id="preset-list-title">配置列表</h3>
+          <span v-if="presets.length > 0" class="preset-count">
+            {{ presets.length }}
+          </span>
         </div>
 
         <div class="header-actions">
           <button
             type="button"
             class="btn-add-preset"
-            title="添加新配置"
+            title="新增配置"
             @click="emit('add-preset')"
           >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="13"
-              height="13"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
+            <Plus :size="13" :stroke-width="2" />
             <span>新增配置</span>
           </button>
           <button
             type="button"
             class="modal-close-btn"
-            title="关闭"
+            title="关闭 (Esc)"
+            aria-label="关闭配置列表"
             @click="emit('close')"
           >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
+            <X :size="15" :stroke-width="1.75" />
           </button>
         </div>
-      </div>
+      </header>
 
-      <!-- 预设列表 -->
+      <!-- 配置列表：无框发丝线平铺，支持单击切换、双击关闭、指针拖拽重排 -->
       <div
         v-if="presets.length > 0"
         ref="presetListRef"
         class="preset-list"
         :class="{ 'is-reordering': isDragging }"
+        role="list"
         @click.capture="onListClickCapture"
         @dblclick.capture="onListClickCapture"
       >
@@ -182,128 +166,86 @@ onUnmounted(() => {
 
 .modal-backdrop {
   position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(8px);
+  inset: 0;
+  background-color: $backdrop-scrim;
   display: flex;
   justify-content: center;
   align-items: center;
-  z-index: 1000;
-  padding: 10px;
-  animation: fadeIn 0.2s ease forwards;
+  z-index: $z-modal-list;
+  padding: $space-3;
+  animation: fadeIn $duration-fast $ease-out forwards;
 }
 
 .modal-dialog {
   width: 100%;
-  max-width: 460px;
-  background: $bg-tertiary;
-  border: 1px solid $border-card;
-  border-radius: $border-radius-xl;
-  padding: 0;
+  max-width: 452px;
+  max-height: calc(100vh - 24px);
+  background-color: $surface-modal;
+  border-radius: $radius-lg;
+  box-shadow: $shadow-modal;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
-  animation: scaleIn 0.22s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
-  max-height: calc(100vh - 20px);
   overflow: hidden;
+  animation: scaleIn $duration-base $ease-out forwards;
 }
 
 .modal-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid $border-color;
-  padding: 12px 16px 10px;
+  height: 44px;
+  padding: 0 $space-4;
+  border-bottom: 1px solid $line-subtle;
   flex-shrink: 0;
 }
 
 .title-group {
   display: flex;
-  align-items: center;
-  gap: 8px;
-
-  .header-icon {
-    color: $accent-blue;
-    flex-shrink: 0;
-  }
+  align-items: baseline;
+  gap: $space-2;
 
   h3 {
-    font-size: 0.96rem;
-    font-weight: 700;
-    color: $text-main;
-    letter-spacing: -0.2px;
-  }
-
-  .count-badge {
-    background: rgba($accent-blue, 0.15);
-    color: $accent-blue;
-    border: 1px solid rgba($accent-blue, 0.3);
-    font-size: 0.7rem;
+    margin: 0;
+    font-size: $font-size-lg;
     font-weight: 600;
-    padding: 1px 7px;
-    border-radius: 10px;
+    color: $ink-primary;
+    letter-spacing: -0.01em;
   }
+}
+
+.preset-count {
+  font-size: $font-size-xs;
+  font-family: $font-family-mono;
+  font-variant-numeric: tabular-nums;
+  color: $ink-tertiary;
 }
 
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .btn-add-preset {
-  background: rgba($accent-blue, 0.12);
-  border: none;
-  outline: none;
-  box-shadow: inset 0 0 0 1px rgba($accent-blue, 0.3);
-  color: $accent-blue;
-  font-size: 0.74rem;
-  font-weight: 600;
-  padding: 5px 11px;
-  border-radius: $border-radius-sm;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  transition: all 0.2s ease;
-
-  &:hover {
-    background: $accent-gradient;
-    color: #fff;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25), 0 1px 4px rgba($accent-blue, 0.2);
-    filter: brightness(1.08);
-  }
+  @include button-secondary;
+  height: 26px;
+  padding: 0 9px;
+  font-size: $font-size-xs;
 }
 
 .modal-close-btn {
-  background: transparent;
-  border: none;
-  color: $text-muted;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 5px;
-  border-radius: $border-radius-sm;
-  transition: all 0.2s ease;
-
-  &:hover {
-    background: rgba(255, 255, 255, 0.1);
-    color: $text-main;
-  }
+  @include button-ghost;
+  width: 26px;
+  height: 26px;
+  padding: 0;
 }
 
 .preset-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 16px;
   @include custom-scrollbar;
 
   &.is-reordering {

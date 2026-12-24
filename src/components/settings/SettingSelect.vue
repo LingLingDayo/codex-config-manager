@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted, useId, nextTick } from 'vue';
+import { Check, ChevronDown, X } from '@lucide/vue';
 
 export interface SelectOptionItem {
   label: string;
@@ -17,6 +18,7 @@ const props = withDefaults(
     allowCustom?: boolean;
     title?: string;
     id?: string;
+    ariaLabel?: string;
     inputmode?: 'text' | 'numeric' | 'decimal';
     digitsOnly?: boolean;
   }>(),
@@ -35,11 +37,13 @@ const emit = defineEmits<{
   (e: 'blur', event: FocusEvent): void;
 }>();
 
+const listboxId = `setting-select-list-${useId()}`;
 const containerRef = ref<HTMLElement | null>(null);
 const inputRef = ref<HTMLInputElement | null>(null);
+const dropdownRef = ref<HTMLElement | null>(null);
 const isOpen = ref<boolean>(false);
+const activeIndex = ref<number>(-1);
 
-// 格式化选项列表
 const normalizedOptions = computed<SelectOptionItem[]>(() => {
   return props.options.map((opt) => {
     if (typeof opt === 'string') {
@@ -49,16 +53,52 @@ const normalizedOptions = computed<SelectOptionItem[]>(() => {
   });
 });
 
-// 打开下拉列表
+const isOptionSelected = (item: SelectOptionItem): boolean => {
+  return props.modelValue.trim() === item.value.trim();
+};
+
+const activeOptionId = computed<string | undefined>(() => {
+  if (!isOpen.value || activeIndex.value < 0) return undefined;
+  return `${listboxId}-opt-${activeIndex.value}`;
+});
+
+const syncActiveIndexToValue = () => {
+  const idx = normalizedOptions.value.findIndex((item) => isOptionSelected(item));
+  activeIndex.value = idx >= 0 ? idx : normalizedOptions.value.length > 0 ? 0 : -1;
+};
+
+const scrollActiveOptionIntoView = async () => {
+  await nextTick();
+  if (!dropdownRef.value || activeIndex.value < 0) return;
+  const activeEl = dropdownRef.value.querySelectorAll<HTMLElement>('.dropdown-item')[
+    activeIndex.value
+  ];
+  activeEl?.scrollIntoView?.({ block: 'nearest' });
+};
+
+const openDropdown = () => {
+  if (props.disabled) return;
+  isOpen.value = true;
+  syncActiveIndexToValue();
+  inputRef.value?.focus();
+  void scrollActiveOptionIntoView();
+};
+
+const closeDropdown = () => {
+  isOpen.value = false;
+  activeIndex.value = -1;
+};
+
 const toggleDropdown = () => {
   if (props.disabled) return;
-  isOpen.value = !isOpen.value;
-  if (isOpen.value && inputRef.value) {
-    inputRef.value.focus();
+  if (isOpen.value) {
+    closeDropdown();
+  } else {
+    openDropdown();
   }
 };
 
-// 触发区域点击（只读模式下允许点击展开，可输入模式下点击不展开以便直接输入）
+// 只读模式下允许点击触发区域展开，可输入模式下点击保留纯输入态
 const handleTriggerClick = () => {
   if (props.disabled) return;
   if (!props.allowCustom) {
@@ -66,14 +106,12 @@ const handleTriggerClick = () => {
   }
 };
 
-// 选中某个选项
 const selectOption = (item: SelectOptionItem) => {
   emit('update:modelValue', item.value);
   emit('change', item.value);
-  isOpen.value = false;
+  closeDropdown();
 };
 
-// 输入框内容变动
 const handleInput = (event: Event) => {
   const inputEl = event.target as HTMLInputElement;
   const raw = inputEl.value;
@@ -85,35 +123,78 @@ const handleInput = (event: Event) => {
   emit('change', val);
 };
 
-// 清空当前内容
 const handleClear = (event: MouseEvent) => {
   event.stopPropagation();
   if (props.disabled) return;
   emit('update:modelValue', '');
   emit('change', '');
-  if (inputRef.value) {
-    inputRef.value.focus();
-  }
+  inputRef.value?.focus();
 };
 
-// 键盘按键交互
 const handleKeyDown = (e: KeyboardEvent) => {
+  if (props.disabled) return;
+  const count = normalizedOptions.value.length;
+
   if (e.key === 'Escape') {
     if (isOpen.value) {
+      e.preventDefault();
       e.stopPropagation();
-      isOpen.value = false;
+      closeDropdown();
     }
-  } else if (e.key === 'Enter') {
-    isOpen.value = false;
+    return;
+  }
+
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (!isOpen.value) {
+      openDropdown();
+      return;
+    }
+    if (count > 0) {
+      activeIndex.value = activeIndex.value < count - 1 ? activeIndex.value + 1 : 0;
+      void scrollActiveOptionIntoView();
+    }
+    return;
+  }
+
+  if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!isOpen.value) {
+      openDropdown();
+      return;
+    }
+    if (count > 0) {
+      activeIndex.value = activeIndex.value > 0 ? activeIndex.value - 1 : count - 1;
+      void scrollActiveOptionIntoView();
+    }
+    return;
+  }
+
+  if (e.key === 'Enter') {
+    if (isOpen.value && activeIndex.value >= 0 && activeIndex.value < count) {
+      e.preventDefault();
+      e.stopPropagation();
+      selectOption(normalizedOptions.value[activeIndex.value]);
+      return;
+    }
+    closeDropdown();
   }
 };
 
-// 点击外部区域收起下拉菜单
 const handleClickOutside = (event: MouseEvent) => {
   if (containerRef.value && !containerRef.value.contains(event.target as Node)) {
-    isOpen.value = false;
+    closeDropdown();
   }
 };
+
+watch(
+  () => normalizedOptions.value.length,
+  (len) => {
+    if (activeIndex.value >= len) {
+      activeIndex.value = len - 1;
+    }
+  }
+);
 
 onMounted(() => {
   window.addEventListener('pointerdown', handleClickOutside);
@@ -131,13 +212,18 @@ onUnmounted(() => {
     :class="{ disabled, 'is-open': isOpen }"
     @keydown="handleKeyDown"
   >
-    <!-- 输入/触发框 -->
     <div class="select-trigger" :title="title" @click="handleTriggerClick">
       <input
         :id="id"
         ref="inputRef"
         :value="modelValue"
-        :type="'text'"
+        type="text"
+        role="combobox"
+        :aria-expanded="isOpen"
+        aria-autocomplete="list"
+        :aria-controls="isOpen ? listboxId : undefined"
+        :aria-activedescendant="activeOptionId"
+        :aria-label="ariaLabel"
         :placeholder="placeholder"
         :disabled="disabled"
         :readonly="!allowCustom"
@@ -149,29 +235,16 @@ onUnmounted(() => {
         @blur="emit('blur', $event)"
       />
 
-      <!-- 操作动作区域（清空与展开箭头） -->
       <div class="actions-wrapper">
         <button
           v-if="clearable && modelValue && !disabled"
           type="button"
           class="btn-icon btn-clear"
           title="清空"
+          aria-label="清空"
           @click="handleClear"
         >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="13"
-            height="13"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
+          <X :size="13" :stroke-width="1.75" />
         </button>
 
         <button
@@ -179,58 +252,46 @@ onUnmounted(() => {
           class="btn-icon btn-arrow"
           :class="{ rotated: isOpen }"
           :title="isOpen ? '收起选项' : '展开选项'"
+          :aria-label="isOpen ? '收起选项' : '展开选项'"
+          :aria-expanded="isOpen"
           tabindex="-1"
           @click.stop="toggleDropdown"
         >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <polyline points="6 9 12 15 18 9" />
-          </svg>
+          <ChevronDown :size="14" :stroke-width="1.75" />
         </button>
       </div>
     </div>
 
-    <!-- 下拉选项菜单 -->
     <Transition name="select-dropdown">
-      <div v-if="isOpen && !disabled" class="select-dropdown-menu">
-        <ul class="dropdown-list">
+      <div v-if="isOpen && !disabled" ref="dropdownRef" class="select-dropdown-menu">
+        <ul :id="listboxId" class="dropdown-list" role="listbox">
           <li
-            v-for="item in normalizedOptions"
+            v-for="(item, idx) in normalizedOptions"
+            :id="`${listboxId}-opt-${idx}`"
             :key="item.value"
+            role="option"
+            :aria-selected="isOptionSelected(item)"
             class="dropdown-item"
-            :class="{ active: modelValue.trim() === item.value.trim() }"
+            :class="{
+              active: isOptionSelected(item),
+              'is-highlighted': idx === activeIndex,
+            }"
+            @mouseenter="activeIndex = idx"
             @click.stop="selectOption(item)"
           >
             <div class="item-text">
               <span class="item-label">{{ item.label }}</span>
               <span v-if="item.description" class="item-desc">{{ item.description }}</span>
             </div>
-            <svg
-              v-if="modelValue.trim() === item.value.trim()"
-              xmlns="http://www.w3.org/2000/svg"
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
+            <Check
+              v-if="isOptionSelected(item)"
+              :size="13"
+              :stroke-width="2.25"
               class="check-icon"
-            >
-              <polyline points="20 6 9 17 4 12" />
-            </svg>
+              aria-hidden="true"
+            />
           </li>
-          <li v-if="normalizedOptions.length === 0" class="empty-tip">
+          <li v-if="normalizedOptions.length === 0" class="empty-tip" role="presentation">
             暂无预设选项，可直接输入
           </li>
         </ul>
@@ -248,7 +309,7 @@ onUnmounted(() => {
   width: 100%;
 
   &.disabled {
-    opacity: 0.6;
+    opacity: 0.55;
     pointer-events: none;
   }
 }
@@ -262,8 +323,9 @@ onUnmounted(() => {
 
 .select-input {
   @include input-base;
-  padding-right: 50px;
-  font-size: 0.82rem;
+  height: 32px;
+  padding: 0 50px 0 10px;
+  font-size: $font-size-sm;
   font-family: $font-family-mono;
   width: 100%;
   cursor: text;
@@ -275,7 +337,7 @@ onUnmounted(() => {
 
 .actions-wrapper {
   position: absolute;
-  right: 6px;
+  right: 4px;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
@@ -284,32 +346,25 @@ onUnmounted(() => {
 }
 
 .btn-icon {
-  background: transparent;
-  border: none;
-  color: $text-muted;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-  border-radius: $border-radius-sm;
-  transition: all 0.2s ease;
+  @include button-ghost;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: $ink-tertiary;
+  border-radius: $radius-xs;
 
-  &:hover {
-    color: $text-main;
-    background: rgba(255, 255, 255, 0.1);
+  &:hover:not(:disabled) {
+    color: $ink-primary;
   }
 }
 
 .btn-arrow {
-  transition: color 0.2s ease;
-
   svg {
-    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: transform $duration-fast $ease-out;
   }
 
   &.rotated {
-    color: $accent-blue;
+    color: $accent;
 
     svg {
       transform: rotate(180deg);
@@ -318,17 +373,13 @@ onUnmounted(() => {
 }
 
 .select-dropdown-menu {
+  @include surface-overlay;
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
   right: 0;
-  z-index: 1200;
-  background: $bg-secondary;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: $border-radius-md;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(12px);
-  max-height: 180px;
+  z-index: $z-popover;
+  max-height: 176px;
   overflow-y: auto;
   @include custom-scrollbar;
   padding: 4px;
@@ -340,29 +391,36 @@ onUnmounted(() => {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .dropdown-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 10px;
-  border-radius: $border-radius-sm;
+  gap: $space-2;
+  padding: 6px 8px;
+  border-radius: $radius-xs;
   cursor: pointer;
-  transition: background 0.18s ease, color 0.18s ease;
+  transition:
+    background-color $duration-fast $ease-out,
+    color $duration-fast $ease-out;
 
-  &:hover {
-    background: rgba(255, 255, 255, 0.08);
+  &:hover,
+  &.is-highlighted {
+    background-color: $surface-hover;
   }
 
   &.active {
-    background: rgba($accent-blue, 0.14);
-    color: $accent-blue;
+    background-color: $accent-soft;
 
     .item-label {
-      color: $accent-blue;
+      color: $accent;
       font-weight: 600;
+    }
+
+    &.is-highlighted {
+      background-color: rgba(48, 184, 189, 0.16);
     }
   }
 }
@@ -370,39 +428,40 @@ onUnmounted(() => {
 .item-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
 }
 
 .item-label {
-  font-size: 0.8rem;
-  color: $text-main;
-  line-height: 1.25;
+  font-size: $font-size-sm;
+  font-family: $font-family-mono;
+  color: $ink-primary;
+  line-height: 1.3;
 }
 
 .item-desc {
-  font-size: 0.68rem;
-  color: $text-muted;
-  line-height: 1.2;
+  font-size: $font-size-xs;
+  color: $ink-secondary;
+  line-height: 1.3;
 }
 
 .check-icon {
-  color: $accent-blue;
+  color: $accent;
   flex-shrink: 0;
-  margin-left: 8px;
 }
 
 .empty-tip {
-  padding: 10px;
+  padding: 10px 8px;
   text-align: center;
-  font-size: 0.76rem;
-  color: $text-muted;
+  font-size: $font-size-xs;
+  color: $ink-tertiary;
 }
 
-/* 动效 */
 .select-dropdown-enter-active,
 .select-dropdown-leave-active {
-  transition: opacity 0.16s ease, transform 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    opacity $duration-fast $ease-out,
+    transform $duration-fast $ease-out;
 }
 
 .select-dropdown-enter-from,

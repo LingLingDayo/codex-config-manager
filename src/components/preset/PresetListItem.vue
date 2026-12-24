@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Pencil, Trash2 } from '@lucide/vue';
 import type { PresetConfig } from '../../types/config';
 import { normalizeUrl } from '../../utils/format';
 
@@ -43,6 +44,8 @@ const handleRowDblClick = () => {
 
 <template>
   <div
+    role="listitem"
+    tabindex="0"
     class="preset-item"
     :class="{
       'is-active': isActive,
@@ -50,16 +53,23 @@ const handleRowDblClick = () => {
       'is-dragging': isDragging,
       'is-drag-over': isDragOver,
     }"
+    :aria-current="isActive ? 'true' : undefined"
     :title="isActive ? '当前正在生效，双击重新应用并关闭' : '单击切换配置，双击应用并关闭'"
     draggable="false"
     :data-draggable="draggable ? 'true' : 'false'"
     @click="handleRowClick"
     @dblclick="handleRowDblClick"
+    @keydown.enter.self="handleRowClick"
+    @keydown.space.prevent.self="handleRowClick"
   >
-    <!-- 左侧基本信息 -->
+    <!-- 左侧基本信息（保持非 button 结构，确保整行指针拖拽不被子按钮拦截） -->
     <div class="preset-info">
       <div class="preset-title-row">
-        <span class="status-indicator-dot" :class="{ active: isActive }"></span>
+        <span
+          class="status-indicator-dot"
+          :class="{ active: isActive }"
+          aria-hidden="true"
+        ></span>
         <span class="preset-name">{{ preset.name }}</span>
       </div>
       <span class="preset-url" :title="preset.provider_url">
@@ -69,50 +79,24 @@ const handleRowDblClick = () => {
 
     <!-- 右侧操作按钮 -->
     <div class="preset-actions" @click.stop @dblclick.stop @mousedown.stop @pointerdown.stop>
-
       <button
         type="button"
         class="btn-action-icon"
         title="编辑配置"
+        :aria-label="`编辑配置 ${preset.name}`"
         @click.stop="emit('edit', preset)"
       >
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="13"
-          height="13"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-          <path d="m15 5 4 4" />
-        </svg>
+        <Pencil :size="13" :stroke-width="1.75" />
       </button>
 
       <button
         type="button"
         class="btn-action-icon btn-delete"
         title="删除配置"
+        :aria-label="`删除配置 ${preset.name}`"
         @click.stop="emit('delete', preset)"
       >
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="13"
-          height="13"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M3 6h18" />
-          <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
-          <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
-        </svg>
+        <Trash2 :size="13" :stroke-width="1.75" />
       </button>
     </div>
   </div>
@@ -123,26 +107,28 @@ const handleRowDblClick = () => {
 @use '../../styles/mixins' as *;
 
 .preset-item {
-  background: $bg-secondary;
-  border: 1px solid $border-color;
-  border-radius: $border-radius-md;
-  padding: 10px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: $space-2;
+  padding: 8px $space-4;
   cursor: pointer;
   position: relative;
-  transition: all 0.18s ease;
   user-select: none;
+  outline: none;
+  @include hairline-row;
+  transition:
+    background-color $duration-fast $ease-out,
+    box-shadow $duration-fast $ease-out,
+    opacity $duration-fast $ease-out;
+
+  &:focus-visible {
+    box-shadow: inset 0 0 0 1px $line-focus;
+    background-color: $surface-hover;
+  }
 
   &:hover {
-    background: rgba($bg-secondary, 0.95);
-    border-color: rgba($accent-blue, 0.35);
-
-    .preset-name {
-      color: #fff;
-    }
+    background-color: $surface-hover;
   }
 
   &.is-draggable {
@@ -150,10 +136,9 @@ const handleRowDblClick = () => {
   }
 
   &.is-dragging {
-    opacity: 0.38;
-    background: rgba($bg-secondary, 0.45);
-    border: 1px dashed rgba($accent-blue, 0.6);
-    box-shadow: none;
+    opacity: 0.42;
+    background-color: $surface-subtle;
+    box-shadow: inset 0 0 0 1px $accent-border;
     cursor: grabbing;
 
     * {
@@ -162,24 +147,30 @@ const handleRowDblClick = () => {
   }
 
   &.is-drag-over {
-    border-color: $accent-blue;
-    background: rgba($accent-blue, 0.1);
-    box-shadow: 0 0 12px rgba($accent-blue, 0.22);
-    transform: translateY(-1px);
+    background-color: $accent-soft;
+    box-shadow: inset 0 2px 0 $accent;
   }
 
   &.is-active {
-    border-color: rgba($accent-blue, 0.5);
-    background: linear-gradient(135deg, rgba($accent-blue, 0.08), rgba($accent-purple, 0.06)),
-      $bg-secondary;
-    box-shadow: 0 0 10px rgba($accent-blue, 0.12);
+    background-color: $accent-soft;
+    box-shadow: inset 2px 0 0 $accent;
+
+    &:hover {
+      background-color: rgba(48, 184, 189, 0.14);
+    }
+
+    &.is-drag-over {
+      box-shadow:
+        inset 2px 0 0 $accent,
+        inset 0 2px 0 $accent;
+    }
   }
 }
 
 .preset-info {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
   flex: 1;
 }
@@ -192,68 +183,55 @@ const handleRowDblClick = () => {
 }
 
 .status-indicator-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background-color: $text-dim;
+  width: 5px;
+  height: 5px;
+  border-radius: $radius-pill;
+  background-color: $ink-tertiary;
+  opacity: 0.55;
   flex-shrink: 0;
-  transition: all 0.2s ease;
 
   &.active {
-    background-color: $success;
-    box-shadow: 0 0 6px $success;
+    background-color: $status-success;
+    opacity: 1;
   }
 }
 
 .preset-name {
-  font-size: 0.86rem;
-  font-weight: 600;
-  color: $text-main;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: color 0.2s ease;
+  font-size: $font-size-md;
+  font-weight: 500;
+  color: $ink-primary;
+  @include text-ellipsis;
 }
 
 .preset-url {
-  font-size: 0.72rem;
-  color: $text-muted;
+  font-size: $font-size-xs;
+  color: $ink-secondary;
   font-family: $font-family-mono;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding-left: 13px;
+  padding-left: 12px;
+  @include text-ellipsis;
 }
 
 .preset-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
 .btn-action-icon {
-  background: transparent;
-  border: 1px solid transparent;
-  color: $text-muted;
-  cursor: pointer;
-  padding: 5px;
-  border-radius: $border-radius-sm;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease;
+  @include button-ghost;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: $ink-tertiary;
 
-  &:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: $text-main;
-    border-color: $border-color;
+  &:hover:not(:disabled) {
+    color: $ink-primary;
   }
 
-  &.btn-delete:hover {
-    background: rgba($danger, 0.15);
-    color: $danger;
-    border-color: rgba($danger, 0.3);
+  &.btn-delete:hover:not(:disabled) {
+    background-color: $status-danger-soft;
+    color: $status-danger;
   }
 }
 </style>

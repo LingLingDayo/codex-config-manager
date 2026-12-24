@@ -18,6 +18,19 @@ describe('SettingItem.vue component', () => {
     expect(wrapper.find('.item-label-wrap').attributes('title')).toBeUndefined();
   });
 
+  it('传入 labelFor 时应渲染关联控件的 label 元素', () => {
+    const wrapper = mount(SettingItem, {
+      props: {
+        label: '安装路径',
+        labelFor: 'path-field',
+      },
+    });
+
+    const label = wrapper.find('label.item-label');
+    expect(label.exists()).toBe(true);
+    expect(label.attributes('for')).toBe('path-field');
+  });
+
   it('传入 title 属性时应在 .item-label-wrap 上渲染 title 属性', () => {
     const wrapper = mount(SettingItem, {
       props: {

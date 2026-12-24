@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { Plus, RefreshCw, Trash2 } from '@lucide/vue';
 import type { ModelAlias } from '../../types/config';
 import {
   cloneModelAliases,
@@ -20,6 +21,7 @@ const props = withDefaults(
     providerUrl?: string;
     autoFetch?: boolean;
     idPrefix?: string;
+    overrideEnabled?: boolean;
   }>(),
   {
     modelValue: () => [],
@@ -27,6 +29,7 @@ const props = withDefaults(
     providerUrl: '',
     autoFetch: true,
     idPrefix: '',
+    overrideEnabled: true,
   }
 );
 
@@ -36,6 +39,7 @@ const emit = defineEmits<{
 }>();
 
 let rowSeq = 0;
+let fetchSeq = 0;
 const nextRowId = () => `${props.idPrefix || 'alias'}-${++rowSeq}`;
 
 const toRows = (list?: ModelAlias[] | null): AliasRow[] =>
@@ -48,23 +52,36 @@ const fetchError = ref('');
 const hasFetched = ref(false);
 const autoFilled = ref(false);
 
-
-const canManageList = computed(
-  () => Boolean(props.apiKey.trim() && props.providerUrl.trim())
+const canManageList = computed(() =>
+  Boolean(props.apiKey.trim() && props.providerUrl.trim())
 );
 
+const duplicateSlugs = computed(() => {
+  const counts = new Map<string, number>();
+  for (const row of rows.value) {
+    const slug = row.slug.trim();
+    if (!slug) continue;
+    counts.set(slug, (counts.get(slug) || 0) + 1);
+  }
+  const dupes = new Set<string>();
+  for (const [slug, count] of counts.entries()) {
+    if (count > 1) dupes.add(slug);
+  }
+  return dupes;
+});
+
 const statusText = computed(() => {
-  if (isLoading.value) return '正在获取模型列表...';
+  if (isLoading.value) return '正在获取可用模型...';
   if (fetchError.value) return fetchError.value;
   if (hasFetched.value) {
     return fetchedModels.value.length
       ? `已获取 ${fetchedModels.value.length} 个模型`
       : '未获取到可用模型';
   }
-  if (!props.apiKey.trim() || !props.providerUrl.trim()) {
-    return '配置 Key 与地址后将自动获取模型';
+  if (!canManageList.value) {
+    return '配置 Key 与地址后可拉取与编辑模型列表';
   }
-  return '展开后将自动获取模型列表';
+  return '可点击「刷新」自动获取或手动新增';
 });
 
 const emitRows = () => {
@@ -73,6 +90,19 @@ const emitRows = () => {
     rows.value.map((row) => ({ slug: row.slug, display_name: row.display_name }))
   );
 };
+
+// 切换站点或 Key 时清空残留拉取状态，防止显示上一个站点的报错或候选列表
+watch(
+  () => [props.apiKey, props.providerUrl],
+  () => {
+    fetchSeq += 1;
+    isLoading.value = false;
+    fetchError.value = '';
+    fetchedModels.value = [];
+    hasFetched.value = false;
+    autoFilled.value = false;
+  }
+);
 
 watch(
   () => props.modelValue,
@@ -146,28 +176,33 @@ const performFetch = async (isManual = false) => {
   const url = props.providerUrl.trim();
   if (!key || !url || isLoading.value) return;
 
+  const currentSeq = ++fetchSeq;
   isLoading.value = true;
   fetchError.value = '';
   try {
-    const models = await fetchProviderModels(url, key);
+    const models = await fetchProviderModels(url, key, { forceRefresh: isManual });
+    if (currentSeq !== fetchSeq) return;
     applyFetchedModels(models, isManual);
   } catch (err: any) {
+    if (currentSeq !== fetchSeq) return;
     fetchError.value = err?.message || '获取模型列表失败';
     hasFetched.value = true;
   } finally {
-    isLoading.value = false;
+    if (currentSeq === fetchSeq) {
+      isLoading.value = false;
+    }
   }
 };
 
 onMounted(() => {
-  if (props.autoFetch && props.apiKey.trim() && props.providerUrl.trim()) {
+  if (props.autoFetch && canManageList.value) {
     void performFetch(false);
   }
 });
 </script>
 
 <template>
-  <div class="model-alias-list">
+  <div class="model-alias-list" :class="{ 'is-inactive-override': !overrideEnabled }">
     <div class="list-toolbar">
       <span class="list-status" :class="{ error: Boolean(fetchError), loading: isLoading }">
         {{ statusText }}
@@ -177,110 +212,73 @@ onMounted(() => {
           type="button"
           class="btn-text"
           title="重新获取并补充尚未加入的模型"
+          aria-label="刷新模型列表"
           :disabled="isLoading || !canManageList"
           @click="performFetch(true)"
         >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="11"
-            height="11"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            :class="{ spin: isLoading }"
-          >
-            <polyline points="23 4 23 10 17 10" />
-            <polyline points="1 20 1 14 7 14" />
-            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-          </svg>
+          <RefreshCw :size="11" :stroke-width="2" :class="{ spin: isLoading }" />
           <span>刷新</span>
         </button>
         <button
           type="button"
           class="btn-text"
           title="向列表新增一个模型"
+          aria-label="新增模型"
           :disabled="!canManageList"
           @click="addRow()"
         >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="11"
-            height="11"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
+          <Plus :size="12" :stroke-width="2" />
           <span>新增</span>
         </button>
       </div>
     </div>
 
     <template v-if="canManageList">
-    <div class="list-head">
-      <span>模型</span>
-      <span>别名</span>
-      <span class="head-action"></span>
-    </div>
-
-    <div v-if="rows.length === 0" class="list-empty">
-      暂无模型，获取成功后将自动填入，也可手动新增
-    </div>
-
-    <div v-else class="list-body">
-      <div v-for="row in rows" :key="row.id" class="alias-row">
-        <input
-          :id="`${row.id}-slug`"
-          class="alias-input"
-          type="text"
-          :value="row.slug"
-          placeholder="模型 ID"
-          autocomplete="off"
-          @input="handleSlugInput(row, ($event.target as HTMLInputElement).value)"
-        />
-        <input
-          :id="`${row.id}-alias`"
-          class="alias-input"
-          type="text"
-          :value="row.display_name"
-          placeholder="显示别名"
-          autocomplete="off"
-          @input="handleAliasInput(row, ($event.target as HTMLInputElement).value)"
-        />
-        <button
-          type="button"
-          class="btn-remove"
-          title="删除此项"
-          @click="removeRow(row.id)"
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="12"
-            height="12"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <polyline points="3 6 5 6 21 6" />
-            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-            <path d="M10 11v6" />
-            <path d="M14 11v6" />
-            <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-          </svg>
-        </button>
+      <div class="list-head">
+        <span>模型 ID</span>
+        <span>显示别名</span>
+        <span class="head-action" aria-hidden="true"></span>
       </div>
-    </div>
+
+      <div v-if="rows.length === 0" class="list-empty">
+        暂无模型，获取成功后将自动填入，也可手动新增
+      </div>
+
+      <div v-else class="list-body">
+        <div v-for="row in rows" :key="row.id" class="alias-row">
+          <input
+            :id="`${row.id}-slug`"
+            class="alias-input"
+            :class="{ 'is-duplicate': duplicateSlugs.has(row.slug.trim()) }"
+            type="text"
+            :value="row.slug"
+            :title="duplicateSlugs.has(row.slug.trim()) ? '存在重复的模型 ID' : '模型 ID'"
+            aria-label="模型 ID"
+            placeholder="模型 ID"
+            autocomplete="off"
+            @input="handleSlugInput(row, ($event.target as HTMLInputElement).value)"
+          />
+          <input
+            :id="`${row.id}-alias`"
+            class="alias-input"
+            type="text"
+            :value="row.display_name"
+            aria-label="显示别名"
+            placeholder="显示别名"
+            autocomplete="off"
+            @input="handleAliasInput(row, ($event.target as HTMLInputElement).value)"
+          />
+          <button
+            type="button"
+            class="btn-remove"
+            title="删除此项"
+            aria-label="删除此模型项"
+            @click="removeRow(row.id)"
+          >
+            <Trash2 :size="13" :stroke-width="1.75" />
+          </button>
+        </div>
+      </div>
     </template>
   </div>
 </template>
@@ -288,38 +286,44 @@ onMounted(() => {
 <style lang="scss" scoped>
 @use '../../styles/variables' as *;
 @use '../../styles/mixins' as *;
+@use '../../styles/animations' as *;
 
 .model-alias-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   width: 100%;
   min-width: 0;
+
+  &.is-inactive-override {
+    .list-head,
+    .list-body {
+      opacity: 0.78;
+    }
+  }
 }
 
 .list-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: $space-2;
   min-width: 0;
 }
 
 .list-status {
-  font-size: 0.7rem;
-  color: $text-muted;
+  font-size: $font-size-xs;
+  color: $ink-tertiary;
   line-height: 1.3;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  @include text-ellipsis;
 
   &.loading {
-    color: $accent-blue;
+    color: $accent;
   }
 
   &.error {
-    color: $danger;
+    color: $status-danger;
   }
 }
 
@@ -331,25 +335,16 @@ onMounted(() => {
 }
 
 .btn-text {
-  background: transparent;
-  border: none;
-  color: $accent-blue;
-  font-size: 0.72rem;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
+  @include button-ghost;
+  height: 22px;
+  padding: 0 6px;
   gap: 3px;
-  padding: 2px 4px;
-  border-radius: $border-radius-sm;
-  transition: background 0.15s ease;
+  font-size: $font-size-xs;
+  color: $accent;
 
   &:hover:not(:disabled) {
-    background: rgba($accent-blue, 0.12);
-  }
-
-  &:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
+    background-color: $accent-soft;
+    color: $accent-hover;
   }
 }
 
@@ -357,75 +352,72 @@ onMounted(() => {
   animation: spin 0.8s linear infinite;
 }
 
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .list-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 22px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 26px;
   gap: 6px;
-  padding: 0 2px;
-  font-size: 0.68rem;
-  color: $text-dim;
+  padding: 0 2px 3px;
+  border-bottom: 1px solid $line-subtle;
+  font-size: $font-size-xs;
+  color: $ink-tertiary;
   user-select: none;
 }
 
 .list-body {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  max-height: 132px;
+  gap: 4px;
+  max-height: 138px;
   overflow-y: auto;
+  padding-top: 1px;
   padding-right: 2px;
   @include custom-scrollbar;
 }
 
 .alias-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 22px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 26px;
   gap: 6px;
   align-items: center;
 }
 
 .alias-input {
   @include input-base;
-  padding: 6px 8px;
-  font-size: 0.76rem;
+  height: 27px;
+  padding: 0 8px;
+  font-size: $font-size-sm;
   font-family: $font-family-mono;
   min-width: 0;
+
+  &::placeholder {
+    font-family: $font-family-base;
+    font-size: $font-size-xs;
+  }
+
+  &.is-duplicate {
+    border-color: $status-warning-border;
+  }
 }
 
 .btn-remove {
-  background: transparent;
-  border: none;
-  color: $text-muted;
-  cursor: pointer;
-  width: 22px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  @include button-ghost;
+  width: 26px;
+  height: 26px;
   padding: 0;
-  border-radius: $border-radius-sm;
-  transition: all 0.15s ease;
+  border-radius: $radius-xs;
+  color: $ink-tertiary;
 
-  &:hover {
-    color: $danger;
-    background: rgba($danger, 0.12);
+  &:hover:not(:disabled) {
+    color: $status-danger;
+    background-color: $status-danger-soft;
   }
 }
 
 .list-empty {
   padding: 10px 8px;
   text-align: center;
-  font-size: 0.72rem;
-  color: $text-muted;
+  font-size: $font-size-xs;
+  color: $ink-tertiary;
   line-height: 1.4;
 }
 </style>

@@ -10,7 +10,7 @@ describe('ConfigCardHeader.vue component', () => {
     expect(wrapper.find('.active-preset-tag').exists()).toBe(false);
   });
 
-  it('传入 activePresetName 时展示预设徽章', () => {
+  it('传入 activePresetName 时展示配置徽章', () => {
     const wrapper = mount(ConfigCardHeader, {
       props: {
         activePresetName: '测试预设节点',
@@ -20,7 +20,7 @@ describe('ConfigCardHeader.vue component', () => {
     const tag = wrapper.find('.active-preset-tag');
     expect(tag.exists()).toBe(true);
     expect(tag.text()).toContain('测试预设节点');
-    expect(tag.attributes('title')).toBe('当前匹配预设: 测试预设节点');
+    expect(tag.attributes('title')).toBe('当前匹配配置: 测试预设节点');
   });
 
   it('点击配置列表按钮触发 open-presets 事件', async () => {
@@ -28,6 +28,7 @@ describe('ConfigCardHeader.vue component', () => {
 
     const presetListBtn = wrapper.find('.btn-header-preset');
     expect(presetListBtn.exists()).toBe(true);
+    expect(presetListBtn.attributes('aria-label')).toBe('打开配置列表');
     await presetListBtn.trigger('click');
 
     expect(wrapper.emitted('open-presets')).toBeTruthy();

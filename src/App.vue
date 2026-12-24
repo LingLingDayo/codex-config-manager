@@ -16,6 +16,7 @@ const {
   currentConfig,
   isLoading,
   presets,
+  useModelCatalogOverride,
   isLaunching,
   activePreset,
   isSettingsModalVisible,
@@ -49,12 +50,14 @@ onMounted(bootstrap);
     <!-- 头部区域 -->
     <AppHeader
       :is-enabled="currentConfig.is_enabled"
+      :version="APP_VERSION"
       @open-settings="isSettingsModalVisible = true"
+      @open-github="handleOpenGithub"
     />
 
     <!-- 主体区域 -->
     <main class="app-main">
-      <!-- 当前生效配置卡片 -->
+      <!-- 当前生效配置面板 -->
       <CurrentConfigCard
         :config="currentConfig"
         :presets="presets"
@@ -62,6 +65,7 @@ onMounted(bootstrap);
         :is-launching="isLaunching"
         :presets-count="presets.length"
         :active-preset-name="activePreset?.name"
+        :model-catalog-override="useModelCatalogOverride"
         @save-config="handleSaveCurrentConfig"
         @restore-default="handleRestoreDefault"
         @save-as-preset="handleSaveAsPreset"
@@ -69,16 +73,6 @@ onMounted(bootstrap);
         @launch-app="handleLaunchApp"
       />
     </main>
-
-    <!-- 右下角版本号展示 -->
-    <span
-      class="app-version"
-      :title="`当前版本: ${APP_VERSION} (点击前往 GitHub)`"
-      role="button"
-      tabindex="0"
-      @click="handleOpenGithub"
-      @keydown.enter="handleOpenGithub"
-    >{{ APP_VERSION }}</span>
 
     <!-- 顶部 Toast 提示 -->
     <ToastMessage />
@@ -119,17 +113,17 @@ onMounted(bootstrap);
 
 <style lang="scss" scoped>
 @use './styles/variables' as *;
-@use './styles/mixins' as *;
 
 .app-container {
   position: relative;
   width: 100%;
   height: 100%;
-  padding: 14px 18px 12px;
+  padding: $space-3 $space-4;
   display: flex;
   flex-direction: column;
   gap: 10px;
   overflow: hidden;
+  background-color: $surface-canvas;
 }
 
 .app-main {
@@ -139,24 +133,4 @@ onMounted(bootstrap);
   min-height: 0;
   overflow: hidden;
 }
-
-.app-version {
-  position: fixed;
-  right: 14px;
-  bottom: 2px;
-  font-size: 9px;
-  line-height: 1;
-  font-family: $font-family-mono;
-  color: rgba(255, 255, 255, 0.22);
-  user-select: none;
-  cursor: pointer;
-  letter-spacing: 0.4px;
-  z-index: 10;
-  transition: color 0.2s ease;
-
-  &:hover {
-    color: rgba(255, 255, 255, 0.55);
-  }
-}
 </style>
-

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Star } from '@lucide/vue';
+import { PanelLeft, Star } from '@lucide/vue';
 
 const props = withDefaults(
   defineProps<{
@@ -43,50 +43,31 @@ const saveActionTitle = computed(() => {
 <template>
   <div class="card-header">
     <div class="card-title-group">
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        class="card-icon"
-      >
-        <path
-          d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
-        />
-        <circle cx="12" cy="12" r="3" />
-      </svg>
       <h2>当前生效配置</h2>
 
-      <!-- 当前匹配的预设名称徽章 -->
       <span
         v-if="activePresetName"
         class="active-preset-tag"
-        :title="`当前匹配预设: ${activePresetName}`"
+        :title="`当前匹配配置: ${activePresetName}`"
       >
-        <span class="active-preset-dot"></span>
-        {{ activePresetName }}
+        <span class="active-preset-dot" aria-hidden="true"></span>
+        <span class="active-preset-name">{{ activePresetName }}</span>
       </span>
     </div>
 
-    <!-- 头部右侧操作组 -->
     <div class="header-actions">
-      <!-- 收藏/更新配置 -->
       <button
         v-if="shouldShowSaveButton"
         type="button"
         class="btn-text-action"
         :class="{ 'is-saved': isSaved, 'is-modified': isSaved && isModified }"
+        :aria-label="saveActionTitle"
         :title="saveActionTitle"
         @click="emit('save-as-preset')"
       >
         <Star
           :size="13"
-          :stroke-width="2"
+          :stroke-width="1.75"
           :fill="isSaved ? 'currentColor' : 'none'"
           class="action-icon"
           :class="{ 'star-saved': isSaved }"
@@ -94,28 +75,14 @@ const saveActionTitle = computed(() => {
         <span>{{ saveActionText }}</span>
       </button>
 
-      <!-- 头部预设按钮 -->
       <button
         type="button"
         class="btn-header-preset"
+        aria-label="打开配置列表"
         title="点击打开配置列表"
         @click="emit('open-presets')"
       >
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="13"
-          height="13"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <rect width="18" height="18" x="3" y="3" rx="2" />
-          <path d="M9 3v18" />
-          <path d="m14 9 3 3-3 3" />
-        </svg>
+        <PanelLeft :size="13" :stroke-width="1.75" />
         <span>配置列表</span>
       </button>
     </div>
@@ -130,129 +97,104 @@ const saveActionTitle = computed(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  padding-bottom: 8px;
+  flex-wrap: nowrap;
+  gap: $space-2;
+  border-bottom: 1px solid $line-subtle;
+  padding-bottom: 10px;
+  flex-shrink: 0;
 }
 
 .card-title-group {
   display: flex;
   align-items: center;
-  gap: 8px;
-
-  .card-icon {
-    color: $accent-blue;
-    flex-shrink: 0;
-  }
+  gap: $space-2;
+  min-width: 0;
+  flex: 1;
 
   h2 {
-    font-size: 0.94rem;
+    font-size: $font-size-lg;
     font-weight: 600;
-    color: $text-main;
-    letter-spacing: -0.2px;
+    line-height: 1.3;
+    color: $ink-primary;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 }
 
 .active-preset-tag {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  background: rgba($accent-blue, 0.12);
-  border: 1px solid rgba($accent-blue, 0.28);
-  color: $accent-blue;
-  font-size: 0.7rem;
-  font-weight: 600;
-  padding: 1px 7px;
-  border-radius: 10px;
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: $radius-pill;
+  background-color: $surface-subtle;
+  border: 1px solid $line-default;
+  color: $ink-secondary;
+  font-size: $font-size-xs;
+  font-weight: 500;
+  min-width: 0;
+  max-width: 148px;
 
   .active-preset-dot {
-    width: 4px;
-    height: 4px;
+    width: 5px;
+    height: 5px;
     border-radius: 50%;
-    background: $accent-blue;
+    background-color: $accent;
+    flex-shrink: 0;
+  }
+
+  .active-preset-name {
+    @include text-ellipsis;
   }
 }
 
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.btn-header-preset {
-  background: rgba($accent-blue, 0.1);
-  border: 1px solid rgba($accent-blue, 0.25);
-  color: $accent-blue;
-  font-size: 0.74rem;
-  font-weight: 600;
-  padding: 3px 9px;
-  border-radius: $border-radius-sm;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  transition: all 0.2s ease;
-
-  &:hover {
-    background: rgba($accent-blue, 0.2);
-    border-color: $accent-blue;
-    color: #fff;
-  }
-
-  .header-count-pill {
-    background: rgba($accent-blue, 0.25);
-    color: #fff;
-    font-size: 0.66rem;
-    padding: 0 5px;
-    border-radius: 8px;
-    min-width: 15px;
-    text-align: center;
-  }
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .btn-text-action {
-  background: transparent;
-  border: 1px solid transparent;
-  color: $text-muted;
-  font-size: 0.74rem;
-  font-weight: 500;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
+  @include button-ghost;
+  height: 26px;
+  padding: 0 8px;
   gap: 4px;
-  padding: 3px 8px;
-  border-radius: $border-radius-sm;
-  transition: all 0.2s ease;
+  font-size: $font-size-xs;
+  font-weight: 500;
+  color: $ink-secondary;
 
   .action-icon {
     flex-shrink: 0;
-    transition: all 0.2s ease;
-  }
-
-  &:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: $text-main;
-    border-color: $border-color;
   }
 
   &.is-saved {
-    color: $text-main;
+    color: $ink-primary;
 
     .star-saved {
-      color: $warning;
-      fill: $warning;
+      color: $status-warning;
     }
 
-    &:hover {
-      background: rgba($warning, 0.12);
-      border-color: rgba($warning, 0.28);
-      color: #fff;
+    &:hover:not(:disabled) {
+      background-color: $status-warning-soft;
+      color: $ink-primary;
     }
+  }
+}
+
+.btn-header-preset {
+  @include button-secondary;
+  height: 26px;
+  padding: 0 9px;
+  gap: 5px;
+  font-size: $font-size-xs;
+  font-weight: 500;
+  color: $ink-secondary;
+
+  &:hover:not(:disabled) {
+    color: $ink-primary;
   }
 }
 </style>

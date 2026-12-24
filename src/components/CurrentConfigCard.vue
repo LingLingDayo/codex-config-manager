@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue';
+import { Copy, Eye, EyeOff } from '@lucide/vue';
 import ConfigCardHeader from './config/ConfigCardHeader.vue';
 import ConfigCardActions from './config/ConfigCardActions.vue';
 import ConfigDrawer from './ConfigDrawer.vue';
 import type { CodexConfig, ConfigFormPayload, ModelAlias, PresetConfig } from '../types/config';
+import { isConfigDirty } from '../composables/useCodexConfig';
 import { cloneModelAliases, migrateLegacyDisplayName } from '../utils/modelAliases';
 import {
   DEFAULT_STATION_NAME,
@@ -25,11 +27,13 @@ const props = withDefaults(
     presetsCount?: number;
     activePresetName?: string;
     presets?: PresetConfig[];
+    modelCatalogOverride?: boolean;
   }>(),
   {
     isLaunching: false,
     presetsCount: 0,
     presets: () => [],
+    modelCatalogOverride: false,
   }
 );
 
@@ -157,12 +161,54 @@ const handleSaveAsPreset = () => {
   }
 };
 
+const isDirty = computed(() => {
+  const parsedContextWindow = parseContextLimitInput(modelContextWindow.value);
+  const parsedAutoCompactLimit = parseContextLimitInput(modelAutoCompactTokenLimit.value);
+  if (!parsedContextWindow.valid || !parsedAutoCompactLimit.valid) {
+    return true;
+  }
+  return isConfigDirty(
+    {
+      key: apiKey.value,
+      providerUrl: providerUrl.value,
+      model: customModel.value,
+      modelReasoningEffort: reasoningEffort.value,
+      modelAliases: cloneModelAliases(modelAliases.value),
+      modelContextWindow: parsedContextWindow.value,
+      modelAutoCompactTokenLimit: parsedAutoCompactLimit.value,
+    },
+    props.config,
+    { compareAliases: props.modelCatalogOverride }
+  );
+});
+
 const matchingPreset = computed(() => {
   const currentKey = apiKey.value.trim();
-  if (!currentKey || !providerUrl.value.trim()) return null;
+  if (!currentKey || !providerUrl.value.trim() || !props.presets?.length) return null;
+
+  const parsedContextWindow = parseContextLimitInput(modelContextWindow.value);
+  const parsedAutoCompactLimit = parseContextLimitInput(modelAutoCompactTokenLimit.value);
+  if (parsedContextWindow.valid && parsedAutoCompactLimit.valid) {
+    const exact = props.presets.find((p) =>
+      isPresetContentEqual(
+        p,
+        {
+          key: apiKey.value,
+          providerUrl: providerUrl.value,
+          model: customModel.value,
+          modelReasoningEffort: reasoningEffort.value,
+          modelAliases: modelAliases.value,
+          modelContextWindow: parsedContextWindow.value,
+          modelAutoCompactTokenLimit: parsedAutoCompactLimit.value,
+        },
+        { compareAliases: props.modelCatalogOverride }
+      )
+    );
+    if (exact) return exact;
+  }
 
   return (
-    props.presets?.find((p) => matchesPresetIdentity(p, currentKey, providerUrl.value)) || null
+    props.presets.find((p) => matchesPresetIdentity(p, currentKey, providerUrl.value)) || null
   );
 });
 
@@ -180,21 +226,25 @@ const isPresetModified = computed(() => {
   if (!parsedContextWindow.valid || !parsedAutoCompactLimit.valid) {
     return true;
   }
-  return !isPresetContentEqual(matchingPreset.value, {
-    key: apiKey.value,
-    providerUrl: providerUrl.value,
-    model: customModel.value,
-    modelReasoningEffort: reasoningEffort.value,
-    modelAliases: modelAliases.value,
-    modelContextWindow: parsedContextWindow.value,
-    modelAutoCompactTokenLimit: parsedAutoCompactLimit.value,
-  });
+  return !isPresetContentEqual(
+    matchingPreset.value,
+    {
+      key: apiKey.value,
+      providerUrl: providerUrl.value,
+      model: customModel.value,
+      modelReasoningEffort: reasoningEffort.value,
+      modelAliases: modelAliases.value,
+      modelContextWindow: parsedContextWindow.value,
+      modelAutoCompactTokenLimit: parsedAutoCompactLimit.value,
+    },
+    { compareAliases: props.modelCatalogOverride }
+  );
 });
 </script>
 
 <template>
   <section class="card config-card">
-    <!-- 卡片头部：标题、预设徽章、列表入口与保存预设入口 -->
+    <!-- 面板头部：标题、配置徽章与操作入口 -->
     <ConfigCardHeader
       :active-preset-name="activePresetName"
       :is-saved="isSaved"
@@ -205,76 +255,54 @@ const isPresetModified = computed(() => {
 
     <!-- 表单主体 -->
     <form class="config-form" @submit.prevent="handleSave">
-      <div class="input-group">
-        <label for="provider-url">模型提供商 (Base URL)</label>
-        <input
-          id="provider-url"
-          v-model="providerUrl"
-          type="text"
-          :placeholder="`例如：${DEFAULT_STATION_URL} 或输入 '${DEFAULT_STATION_NAME}' 自动填充`"
-          required
-          autocomplete="off"
-          @input="handleProviderInput"
-        />
-      </div>
-
-      <div class="input-group">
-        <div class="input-label-row">
-          <label for="api-key">API Key</label>
-        </div>
-        <div class="password-wrapper">
+      <div class="form-fields">
+        <div class="input-group">
+          <label for="provider-url">模型提供商 (Base URL)</label>
           <input
-            id="api-key"
-            v-model="apiKey"
-            :type="showKey ? 'text' : 'password'"
-            placeholder="请输入您的 Bearer Token / Key"
+            id="provider-url"
+            v-model="providerUrl"
+            type="text"
+            :placeholder="`输入地址或 '${DEFAULT_STATION_NAME}' 自动填充`"
             required
             autocomplete="off"
+            @input="handleProviderInput"
           />
-          <div class="key-actions">
-            <button
-              type="button"
-              class="icon-button btn-copy-key"
-              title="复制 API Key"
-              @click="handleCopyKey"
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
+        </div>
+
+        <div class="input-group">
+          <label for="api-key">API Key</label>
+          <div class="password-wrapper">
+            <input
+              id="api-key"
+              v-model="apiKey"
+              :type="showKey ? 'text' : 'password'"
+              placeholder="输入 Bearer Token / API Key"
+              required
+              autocomplete="off"
+            />
+            <div class="key-actions">
+              <button
+                type="button"
+                class="icon-button btn-copy-key"
+                title="复制 API Key"
+                aria-label="复制 API Key"
+                @click="handleCopyKey"
               >
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              class="icon-button"
-              :class="{ active: showKey }"
-              title="显示/隐藏 Key"
-              @click="showKey = !showKey"
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
+                <Copy :size="14" :stroke-width="1.75" />
+              </button>
+              <button
+                type="button"
+                class="icon-button btn-toggle-key"
+                :class="{ active: showKey }"
+                :title="showKey ? '隐藏 API Key' : '显示 API Key'"
+                :aria-label="showKey ? '隐藏 API Key' : '显示 API Key'"
+                :aria-pressed="showKey"
+                @click="showKey = !showKey"
               >
-                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                <circle cx="12" cy="12" r="3" />
-              </svg>
-            </button>
+                <EyeOff v-if="showKey" :size="15" :stroke-width="1.75" />
+                <Eye v-else :size="15" :stroke-width="1.75" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -283,6 +311,7 @@ const isPresetModified = computed(() => {
       <ConfigCardActions
         :is-loading="isLoading"
         :is-launching="isLaunching"
+        :is-dirty="isDirty"
         @launch="handleLaunch"
         @open-drawer="openConfigDrawer"
         @restore="handleRestore"
@@ -299,6 +328,8 @@ const isPresetModified = computed(() => {
       v-model:model-auto-compact-token-limit="modelAutoCompactTokenLimit"
       :api-key="apiKey"
       :provider-url="providerUrl"
+      :model-catalog-override="modelCatalogOverride"
+      :is-dirty="isDirty"
       @close="closeConfigDrawer"
     />
   </section>
@@ -309,43 +340,55 @@ const isPresetModified = computed(() => {
 @use '../styles/mixins' as *;
 
 .config-card {
-  @include glass-card;
-  padding: 14px 18px 12px;
+  @include surface-panel;
+  padding: 14px $space-4;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
 }
 
 .config-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  flex: 1;
   justify-content: space-between;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+
+.form-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
 }
 
 .input-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 
   label {
-    font-size: 0.78rem;
-    font-weight: 600;
-    color: $text-muted;
+    font-size: $font-size-sm;
+    font-weight: 500;
+    line-height: 1.3;
+    color: $ink-secondary;
     width: fit-content;
-
-    &[title]:not([title='']) {
-      cursor: help;
-    }
   }
 
   > input[type='text'] {
     @include input-base;
-    padding: 8px 12px;
+    height: 35px;
+    padding: 0 11px;
+    font-family: $font-family-mono;
+    font-size: $font-size-sm;
+
+    &::placeholder {
+      font-family: $font-family-base;
+      font-size: $font-size-sm;
+    }
   }
 }
 
@@ -355,13 +398,21 @@ const isPresetModified = computed(() => {
 
   input {
     @include input-base;
-    padding: 8px 62px 8px 12px;
+    height: 35px;
+    padding: 0 60px 0 11px;
+    font-family: $font-family-mono;
+    font-size: $font-size-sm;
+
+    &::placeholder {
+      font-family: $font-family-base;
+      font-size: $font-size-sm;
+    }
   }
 }
 
 .key-actions {
   position: absolute;
-  right: 8px;
+  right: 4px;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
@@ -370,25 +421,21 @@ const isPresetModified = computed(() => {
 }
 
 .icon-button {
-  background: transparent;
-  border: none;
-  color: $text-muted;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 4px;
-  border-radius: $border-radius-sm;
+  @include button-ghost;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: $radius-xs;
+  color: $ink-tertiary;
   flex-shrink: 0;
-  transition: all 0.2s ease;
 
-  &:hover {
-    color: $text-main;
-    background: rgba(255, 255, 255, 0.05);
+  &:hover:not(:disabled) {
+    color: $ink-primary;
+    background-color: rgba(255, 255, 255, 0.06);
   }
 
   &.active {
-    color: $accent-blue;
+    color: $accent;
   }
 }
 </style>
