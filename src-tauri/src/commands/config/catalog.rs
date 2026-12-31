@@ -201,6 +201,142 @@ pub fn comment_out_model_catalog_json_in_lines(lines: &mut Vec<String>) {
     }
 }
 
+/// 接管原有非自管 model_catalog_json 时的无损备份注释前缀
+const MANAGED_CATALOG_BACKUP_PREFIX: &str = "# ccm-backup: ";
+
+fn parse_catalog_backup_line(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    let rest = trimmed.strip_prefix(MANAGED_CATALOG_BACKUP_PREFIX)?.trim();
+    if rest.starts_with('#') || !is_line_exact_key(rest, "model_catalog_json") {
+        return None;
+    }
+    Some(rest.to_string())
+}
+
+/// 接管顶层 model_catalog_json 为本工具自管文件：
+/// 若接管前存在非自管的生效 model_catalog_json（如原有/第三方目录配置），先以备份注释保存其原值，
+/// 以便后续关闭覆盖或执行重置时无损还原为原本默认配置。
+pub fn apply_managed_model_catalog_json_to_lines(
+    lines: &mut Vec<String>,
+    codex_dir: &Path,
+    managed_file_name: &str,
+) {
+    let limit = lines
+        .iter()
+        .position(|l| l.trim().starts_with('['))
+        .unwrap_or(lines.len());
+    let has_backup = lines[..limit]
+        .iter()
+        .any(|l| parse_catalog_backup_line(l).is_some());
+
+    if !has_backup {
+        let mut non_managed_line: Option<(usize, String)> = None;
+        for (i, line) in lines[..limit].iter().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('#') || !is_line_exact_key(line, "model_catalog_json") {
+                continue;
+            }
+            if let Some((_, raw_val)) = trimmed.split_once('=') {
+                let value = parse_toml_string_value(raw_val);
+                if !value.is_empty()
+                    && !is_managed_catalog_value(codex_dir, &value, managed_file_name)
+                {
+                    non_managed_line = Some((i, trimmed.to_string()));
+                    break;
+                }
+            }
+        }
+        if let Some((idx, original)) = non_managed_line {
+            lines.insert(idx, format!("{}{}", MANAGED_CATALOG_BACKUP_PREFIX, original));
+        }
+    }
+
+    apply_model_catalog_json_to_lines(lines, managed_file_name);
+}
+
+/// 解除本工具对顶层 model_catalog_json 的接管：
+/// - 若存在接管前的备份原行（# ccm-backup: model_catalog_json = ...），无损恢复该原本配置并移除自管行；
+/// - 若原本无 model_catalog_json（Codex 原生默认），仅注释掉本工具自管行；
+/// - 若当前生效的是非自管（第三方）配置，保持原样绝不触碰。
+pub fn restore_or_comment_out_managed_model_catalog_json_in_lines(
+    lines: &mut Vec<String>,
+    codex_dir: &Path,
+    managed_file_name: &str,
+) -> bool {
+    let limit = lines
+        .iter()
+        .position(|l| l.trim().starts_with('['))
+        .unwrap_or(lines.len());
+
+    let mut active_managed_indices = Vec::new();
+    let mut has_active_non_managed = false;
+    let mut backup_indices = Vec::new();
+    let mut first_backup_line: Option<String> = None;
+
+    for (i, line) in lines[..limit].iter().enumerate() {
+        if let Some(restored) = parse_catalog_backup_line(line) {
+            if first_backup_line.is_none() {
+                first_backup_line = Some(restored);
+            }
+            backup_indices.push(i);
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') || !is_line_exact_key(line, "model_catalog_json") {
+            continue;
+        }
+        if let Some((_, raw_val)) = trimmed.split_once('=') {
+            let value = parse_toml_string_value(raw_val);
+            if is_managed_catalog_value(codex_dir, &value, managed_file_name) {
+                active_managed_indices.push(i);
+            } else if !value.is_empty() {
+                has_active_non_managed = true;
+            }
+        }
+    }
+
+    if has_active_non_managed {
+        return false;
+    }
+
+    if let Some(restored) = first_backup_line {
+        if let Some(&first_managed) = active_managed_indices.first() {
+            lines[first_managed] = restored;
+            let mut to_remove: Vec<usize> = active_managed_indices
+                .into_iter()
+                .skip(1)
+                .chain(backup_indices)
+                .collect();
+            to_remove.sort_unstable();
+            to_remove.dedup();
+            for idx in to_remove.into_iter().rev() {
+                lines.remove(idx);
+            }
+            return true;
+        }
+        // 顶层已无生效行但存在遗留备份行时，直接把首个备份行还原为原值
+        if let Some(&first_backup) = backup_indices.first() {
+            lines[first_backup] = restored;
+            let mut to_remove: Vec<usize> = backup_indices.into_iter().skip(1).collect();
+            to_remove.sort_unstable();
+            to_remove.dedup();
+            for idx in to_remove.into_iter().rev() {
+                lines.remove(idx);
+            }
+            return true;
+        }
+    }
+
+    if active_managed_indices.is_empty() {
+        return false;
+    }
+    for idx in active_managed_indices {
+        let trimmed = lines[idx].trim().to_string();
+        lines[idx] = format!("# {}", trimmed);
+    }
+    true
+}
+
 /// 仅注释顶层（首个 [section] 之前）指向本工具自管文件的 model_catalog_json 行，
 /// 完整保留注释、顺序、无关字段以及第三方/用户自定义的 model_catalog_json。
 pub fn comment_out_managed_model_catalog_json_in_lines(
@@ -1629,10 +1765,10 @@ mod tests {
             "model_catalog_json = \"custom-user-catalog.json\""
         );
 
-        // 3. 绝对路径指向自管文件时也应安全注释
+        // 3. 绝对路径（含 Windows 转义反斜杠）指向自管文件时也应安全注释
         let mut abs_lines = vec![format!(
             "model_catalog_json = \"{}\"",
-            abs_managed.to_string_lossy().replace('\\', "/")
+            abs_managed.to_string_lossy().replace('\\', "\\\\")
         )];
         assert!(comment_out_managed_model_catalog_json_in_lines(
             &mut abs_lines,
@@ -1640,6 +1776,54 @@ mod tests {
             "ccm-model-catalog.json"
         ));
         assert!(abs_lines[0].starts_with("# model_catalog_json = "));
+    }
+
+    #[test]
+    fn test_takeover_and_restore_preserves_original_model_catalog_json() {
+        let codex_dir = PathBuf::from(if cfg!(windows) {
+            r"C:\Users\demo\.codex"
+        } else {
+            "/home/demo/.codex"
+        });
+
+        // 原本已有非自管配置 -> 接管时备份原行，解除接管或重置时无损还原
+        let mut lines = vec![
+            "# 用户注释".to_string(),
+            "model_catalog_json = \"cockpit-model-catalog.json\"".to_string(),
+            "model_provider = \"custom\"".to_string(),
+        ];
+        apply_managed_model_catalog_json_to_lines(&mut lines, &codex_dir, "ccm-model-catalog.json");
+        assert!(lines
+            .iter()
+            .any(|l| l == "# ccm-backup: model_catalog_json = \"cockpit-model-catalog.json\""));
+        assert!(lines
+            .iter()
+            .any(|l| l == "model_catalog_json = \"ccm-model-catalog.json\""));
+
+        // 再次保存开启覆盖时不应覆盖已有备份行
+        apply_managed_model_catalog_json_to_lines(&mut lines, &codex_dir, "ccm-model-catalog.json");
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.starts_with("# ccm-backup:"))
+                .count(),
+            1
+        );
+
+        // 解除接管/重置 -> 无损还原原本配置且清理备份注释
+        assert!(restore_or_comment_out_managed_model_catalog_json_in_lines(
+            &mut lines,
+            &codex_dir,
+            "ccm-model-catalog.json"
+        ));
+        assert_eq!(
+            lines,
+            vec![
+                "# 用户注释".to_string(),
+                "model_catalog_json = \"cockpit-model-catalog.json\"".to_string(),
+                "model_provider = \"custom\"".to_string(),
+            ]
+        );
     }
 
     #[test]

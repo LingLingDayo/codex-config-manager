@@ -189,6 +189,36 @@ describe('CurrentConfigCard.vue component', () => {
 
     await restoreBtn.trigger('click');
     expect(wrapper.emitted('restore-default')).toBeTruthy();
+
+    // 模拟恢复默认后父组件传入空配置：覆盖开关、模型列表及表单应全部复位
+    const activeWrapper = mount(CurrentConfigCard, {
+      props: {
+        config: {
+          ...mockConfig,
+          model_catalog_override: true,
+        },
+        isLoading: false,
+      },
+    });
+    const drawer = activeWrapper.findComponent({ name: 'ConfigDrawer' });
+    expect(drawer.props('modelCatalogOverride')).toBe(true);
+
+    await activeWrapper.setProps({
+      config: {
+        key: '',
+        provider_url: '',
+        is_enabled: false,
+        model: '',
+        model_reasoning_effort: '',
+        model_display_name: '',
+        model_aliases: [],
+        model_catalog_override: false,
+        model_context_window: null,
+        model_auto_compact_token_limit: null,
+      },
+    });
+    expect(drawer.props('modelCatalogOverride')).toBe(false);
+    expect(drawer.props('modelAliases')).toEqual([]);
   });
 
   it('当输入配置匹配已保存的预设时，卡片头部的收藏按钮呈现已保存状态', async () => {

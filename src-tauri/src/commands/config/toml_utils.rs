@@ -1,16 +1,35 @@
-/// 解析单行 TOML 字符串或标量值，去除外层引号或尾随注释
+/// 解析单行 TOML 字符串或标量值，去除外层引号、反转义双引号转义序列或剥离尾随注释
 pub fn parse_toml_string_value(raw_val: &str) -> String {
     let raw_val = raw_val.trim();
-    if (raw_val.starts_with('"') && raw_val.contains('"'))
-        || (raw_val.starts_with('\'') && raw_val.contains('\''))
-    {
-        let quote_char = raw_val.chars().next().unwrap();
-        raw_val
-            .trim_start_matches(quote_char)
-            .split(quote_char)
-            .next()
-            .unwrap_or("")
-            .to_string()
+    if let Some(rest) = raw_val.strip_prefix('"') {
+        let mut out = String::new();
+        let mut chars = rest.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        match next {
+                            '\\' => out.push('\\'),
+                            '"' => out.push('"'),
+                            'n' => out.push('\n'),
+                            'r' => out.push('\r'),
+                            't' => out.push('\t'),
+                            other => {
+                                out.push('\\');
+                                out.push(other);
+                            }
+                        }
+                    } else {
+                        out.push('\\');
+                    }
+                }
+                '"' => break,
+                other => out.push(other),
+            }
+        }
+        out
+    } else if let Some(rest) = raw_val.strip_prefix('\'') {
+        rest.split('\'').next().unwrap_or("").to_string()
     } else {
         raw_val.split('#').next().unwrap_or("").trim().to_string()
     }
@@ -64,6 +83,10 @@ mod tests {
     fn test_parse_string_value_and_exact_key() {
         assert_eq!(parse_toml_string_value("\"gpt-5.6-sol\""), "gpt-5.6-sol");
         assert_eq!(parse_toml_string_value("'gpt-5.6-sol'"), "gpt-5.6-sol");
+        assert_eq!(
+            parse_toml_string_value("\"C:\\\\Users\\\\demo\\\\.codex\\\\ccm-model-catalog.json\""),
+            "C:\\Users\\demo\\.codex\\ccm-model-catalog.json"
+        );
         assert_eq!(parse_toml_string_value("high # 思考强度"), "high");
 
         assert!(is_line_exact_key("model = \"gpt-5.6-sol\"", "model"));

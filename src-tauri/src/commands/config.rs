@@ -15,12 +15,13 @@ pub mod toml_utils;
 
 // 公开重导出以保持与现有调用及测试的 100% 向后兼容性
 pub use catalog::{
-    apply_display_name_to_catalog, apply_model_aliases_to_catalog, apply_model_catalog_json_to_lines,
+    apply_display_name_to_catalog, apply_managed_model_catalog_json_to_lines,
+    apply_model_aliases_to_catalog, apply_model_catalog_json_to_lines,
     comment_out_managed_model_catalog_json_in_lines, heal_catalog_reasoning_summary,
     is_managed_catalog_value, load_official_models_from_cache,
     parse_active_catalog_file_from_lines, parse_display_name_from_catalog,
     parse_model_aliases_from_catalog, refresh_existing_catalog_with_official, resolve_catalog_path,
-    resolve_model_reasoning_spec,
+    resolve_model_reasoning_spec, restore_or_comment_out_managed_model_catalog_json_in_lines,
 };
 pub use parser::parse_codex_config_from_content;
 pub use patcher::{
@@ -228,8 +229,8 @@ pub(crate) fn save_codex_config_in_dir(
     let catalog_file_name = default_catalog_file_name();
     match model_catalog_override {
         Some(false) => {
-            // 关闭模型列表覆盖：不创建/修改自管目录文件，仅安全注释旧的自管 model_catalog_json 行
-            catalog::comment_out_managed_model_catalog_json_in_lines(
+            // 关闭模型列表覆盖：不创建/修改自管目录文件，仅解除本工具自管接管（若有原配置则还原，否则安全注释）
+            catalog::restore_or_comment_out_managed_model_catalog_json_in_lines(
                 &mut lines,
                 codex_dir,
                 catalog_file_name,
@@ -253,7 +254,11 @@ pub(crate) fn save_codex_config_in_dir(
                 let trimmed_dn = dn.trim();
                 let catalog_path = codex_dir.join(catalog_file_name);
                 if !slug.is_empty() && !trimmed_dn.is_empty() {
-                    catalog::apply_model_catalog_json_to_lines(&mut lines, catalog_file_name);
+                    catalog::apply_managed_model_catalog_json_to_lines(
+                        &mut lines,
+                        codex_dir,
+                        catalog_file_name,
+                    );
                     let existing = if catalog_path.exists() {
                         Some(
                             fs::read_to_string(&catalog_path)
@@ -362,7 +367,7 @@ fn ensure_existing_or_empty_managed_catalog(
             .map_err(|e| format!("写入模型目录文件失败: {}", e))?;
     }
 
-    catalog::apply_model_catalog_json_to_lines(lines, catalog_file_name);
+    catalog::apply_managed_model_catalog_json_to_lines(lines, codex_dir, catalog_file_name);
     Ok(())
 }
 
@@ -395,7 +400,7 @@ fn persist_managed_catalog(
             .map_err(|e| format!("写入模型目录文件失败: {}", e))?;
     }
 
-    catalog::apply_model_catalog_json_to_lines(lines, catalog_file_name);
+    catalog::apply_managed_model_catalog_json_to_lines(lines, codex_dir, catalog_file_name);
     Ok(())
 }
 
@@ -411,26 +416,25 @@ pub(crate) fn restore_codex_default_in_dir(codex_dir: &Path) -> Result<(), Strin
         let _ = fs::remove_file(&catalog_path);
     }
 
-    if !config_path.exists() {
-        return Ok(());
+    // 2. 修改 config.toml：注释自定义中转站配置、解除本工具对模型目录的接管（若有原配置则还原），并移除上下文限制
+    if config_path.exists() {
+        let config_content = fs::read_to_string(&config_path)
+            .map_err(|e| format!("读取 config.toml 失败: {}", e))?;
+
+        let mut lines: Vec<String> = config_content.lines().map(|s| s.to_string()).collect();
+
+        patcher::comment_out_custom_provider_to_lines(&mut lines);
+        catalog::restore_or_comment_out_managed_model_catalog_json_in_lines(
+            &mut lines,
+            codex_dir,
+            catalog_file_name,
+        );
+        patcher::remove_context_limit_fields_from_lines(&mut lines);
+
+        let new_content = toml_utils::join_lines_preserving_style(&config_content, &lines);
+        fs::write(&config_path, new_content)
+            .map_err(|e| format!("写入 config.toml 失败: {}", e))?;
     }
-
-    // 2. 修改 config.toml，注释掉自定义中转站配置及本工具自管模型目录关联配置，并移除上下文限制字段
-    let config_content =
-        fs::read_to_string(&config_path).map_err(|e| format!("读取 config.toml 失败: {}", e))?;
-
-    let mut lines: Vec<String> = config_content.lines().map(|s| s.to_string()).collect();
-
-    patcher::comment_out_custom_provider_to_lines(&mut lines);
-    catalog::comment_out_managed_model_catalog_json_in_lines(
-        &mut lines,
-        codex_dir,
-        catalog_file_name,
-    );
-    patcher::remove_context_limit_fields_from_lines(&mut lines);
-
-    let new_content = toml_utils::join_lines_preserving_style(&config_content, &lines);
-    fs::write(&config_path, new_content).map_err(|e| format!("写入 config.toml 失败: {}", e))?;
 
     // 3. 清理 auth.json 中的 OPENAI_API_KEY，保留有效 JSON 结构及其他凭证
     auth::restore_auth_default(&auth_path)?;
@@ -768,6 +772,91 @@ mod tests {
         assert!(!after.contains("model_context_window"));
         assert!(!after.contains("model_auto_compact_token_limit"));
         assert!(!after.contains("\r\n"));
+    }
+
+    #[test]
+    fn test_restore_codex_default_reverts_managed_and_previously_taken_over_catalogs() {
+        let (config_file, _) = config_file_names();
+        let catalog_file = default_catalog_file_name();
+
+        // 场景 A：原本为 Codex 原生默认（无 model_catalog_json）-> 开启覆盖接管 -> 重置后删除自管文件并恢复原生默认
+        let dir_native = make_temp_dir("restore-native-default");
+        let cfg_native = dir_native.join(config_file);
+        let cat_native = dir_native.join(catalog_file);
+        fs::write(&cfg_native, "# 原生配置\nfile_opener = \"vscode\"\n").unwrap();
+
+        save_codex_config_in_dir(
+            &dir_native,
+            "sk-native".to_string(),
+            "https://api.example.com".to_string(),
+            Some("gpt-6.3-astra".to_string()),
+            Some("high".to_string()),
+            None,
+            Some(vec![ModelAlias {
+                slug: "gpt-6.3-astra".to_string(),
+                display_name: "6.3 Astra".to_string(),
+            }]),
+            None,
+            None,
+            Some(true),
+        )
+        .unwrap();
+        assert!(cat_native.exists());
+        assert!(get_codex_config_in_dir(&dir_native).unwrap().model_catalog_override);
+
+        restore_codex_default_in_dir(&dir_native).unwrap();
+        assert!(!cat_native.exists(), "重置后应清理自管模型目录文件");
+        let after_native = fs::read_to_string(&cfg_native).unwrap();
+        assert!(after_native.contains(&format!("# model_catalog_json = \"{}\"", catalog_file)));
+        let loaded_native = get_codex_config_in_dir(&dir_native).unwrap();
+        assert!(!loaded_native.is_enabled);
+        assert!(!loaded_native.model_catalog_override);
+        assert!(loaded_native.model_aliases.is_empty());
+
+        // 场景 B：原本配置了第三方/原有 model_catalog_json -> 开启覆盖接管 -> 重置后无损还原为原本配置
+        let dir_orig = make_temp_dir("restore-original-catalog");
+        let cfg_orig = dir_orig.join(config_file);
+        let cat_orig = dir_orig.join(catalog_file);
+        fs::write(
+            &cfg_orig,
+            "# 原有配置\nmodel_catalog_json = \"cockpit-model-catalog.json\"\n",
+        )
+        .unwrap();
+
+        save_codex_config_in_dir(
+            &dir_orig,
+            "sk-orig".to_string(),
+            "https://api.example.com".to_string(),
+            Some("gpt-6.3-astra".to_string()),
+            None,
+            None,
+            Some(vec![ModelAlias {
+                slug: "gpt-6.3-astra".to_string(),
+                display_name: "6.3 Astra".to_string(),
+            }]),
+            None,
+            None,
+            Some(true),
+        )
+        .unwrap();
+        assert!(cat_orig.exists());
+        let taken_over = fs::read_to_string(&cfg_orig).unwrap();
+        assert!(taken_over.contains(&format!("model_catalog_json = \"{}\"", catalog_file)));
+        assert!(get_codex_config_in_dir(&dir_orig).unwrap().model_catalog_override);
+
+        restore_codex_default_in_dir(&dir_orig).unwrap();
+        assert!(!cat_orig.exists(), "重置后应清理自管模型目录文件");
+        let restored = fs::read_to_string(&cfg_orig).unwrap();
+        assert!(
+            restored.contains("\nmodel_catalog_json = \"cockpit-model-catalog.json\"\n"),
+            "重置后应把被接管的 model_catalog_json 无损还原为原本默认配置"
+        );
+        assert!(!restored.contains("# ccm-backup:"));
+        assert!(!restored.contains(catalog_file));
+        let loaded_orig = get_codex_config_in_dir(&dir_orig).unwrap();
+        assert!(!loaded_orig.is_enabled);
+        assert!(!loaded_orig.model_catalog_override);
+        assert!(loaded_orig.model_aliases.is_empty());
     }
 }
 
