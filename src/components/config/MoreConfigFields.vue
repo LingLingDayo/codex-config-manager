@@ -30,7 +30,7 @@ export const MORE_CONFIG_META = {
   aliases: {
     label: '模型列表',
     title:
-      '左侧为模型 ID，右侧为显示别名。开启覆盖后，应用或保存当前配置时将生成软件自管模型列表文件（支持 6.3-astra 持续/ultra）并覆盖 Codex 原生模型；仅切换开关不会立即生效。',
+      '左侧为模型 ID，右侧为显示别名。开启覆盖并保存配置后，Codex 客户端将显示此处维护的模型列表，方便直接使用第三方模型与自定义别名。',
   },
 } as const;
 </script>
@@ -97,8 +97,8 @@ const resolvedModel = computed(() => props.model || props.modelValue || '');
 
 const overrideNoticeText = computed(() =>
   props.modelCatalogOverride
-    ? '已开启覆盖，保存或应用此配置时将生成模型列表文件（支持 6.3-astra 持续/ultra，直接切换开关不会立即生效）。'
-    : '未开启覆盖，此列表仅随配置保存，应用时不覆盖 Codex 原生模型。'
+    ? '已开启，Codex 将使用下方列表替换原生模型，便于选用第三方模型与别名。'
+    : '未开启，Codex 保持原生模型列表，下方列表仅随当前配置保存。'
 );
 
 const availableReasoningOptions = ref(REASONING_EFFORT_OPTIONS);

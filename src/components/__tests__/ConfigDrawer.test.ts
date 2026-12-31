@@ -88,7 +88,9 @@ describe('ConfigDrawer.vue component', () => {
     ) as HTMLButtonElement;
     expect(offSwitch).not.toBeNull();
     expect(offSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(document.body.querySelector('.override-notice')?.textContent).toContain('未开启覆盖');
+    expect(document.body.querySelector('.override-notice')?.textContent).toContain(
+      'Codex 保持原生模型列表'
+    );
 
     offSwitch.click();
     await offWrapper.vm.$nextTick();
@@ -108,9 +110,7 @@ describe('ConfigDrawer.vue component', () => {
       '[aria-label="切换使用软件模型列表覆盖"]'
     ) as HTMLButtonElement;
     expect(onSwitch.getAttribute('aria-checked')).toBe('true');
-    expect(document.body.querySelector('.override-notice')?.textContent).toContain(
-      '直接切换开关不会立即生效'
-    );
+    expect(document.body.querySelector('.override-notice')?.textContent).toContain('替换原生模型');
     onWrapper.unmount();
   });
 

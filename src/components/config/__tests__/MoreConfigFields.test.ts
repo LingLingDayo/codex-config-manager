@@ -88,7 +88,7 @@ describe('MoreConfigFields.vue component', () => {
     const toggleSwitch = wrapper.find('[aria-label="切换使用软件模型列表覆盖"]');
     expect(toggleSwitch.exists()).toBe(true);
     expect(toggleSwitch.attributes('aria-checked')).toBe('false');
-    expect(wrapper.find('.override-notice').text()).toContain('未开启覆盖');
+    expect(wrapper.find('.override-notice').text()).toContain('Codex 保持原生模型列表');
     expect(wrapper.find('.override-notice').text()).not.toContain('系统设置');
     expect(wrapper.find('.model-alias-list').classes()).toContain('is-inactive-override');
 
@@ -97,7 +97,8 @@ describe('MoreConfigFields.vue component', () => {
 
     await wrapper.setProps({ modelCatalogOverride: true });
     expect(toggleSwitch.attributes('aria-checked')).toBe('true');
-    expect(wrapper.find('.override-notice').text()).toContain('直接切换开关不会立即生效');
+    expect(wrapper.find('.override-notice').text()).toContain('替换原生模型');
+    expect(wrapper.find('.override-notice').text()).not.toContain('6.3-astra');
     expect(wrapper.find('.model-alias-list').classes()).not.toContain('is-inactive-override');
   });
 
