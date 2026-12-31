@@ -36,7 +36,6 @@ describe('useAppWorkflow', () => {
           codex_path: '',
           launch_kill_previous: true,
           show_provider_presets: true,
-          use_model_catalog_override: false,
         };
       }
       if (cmd === 'detect_codex_path') {
@@ -64,14 +63,13 @@ describe('useAppWorkflow', () => {
     expect(mockedInvoke).not.toHaveBeenCalledWith('launch_codex_app');
   });
 
-  it('默认关闭模型列表覆盖时，保存与启动不应传递 modelAliases 覆盖载荷但保留上下文限额', async () => {
+  it('账号配置未开启模型列表覆盖时，保存与启动应显式传 false 且不传 modelAliases，保留上下文限额', async () => {
     mockedInvoke.mockImplementation(async (cmd) => {
       if (cmd === 'get_app_settings') {
         return {
           codex_path: 'C:\\Program Files\\ChatGPT\\ChatGPT.exe',
           launch_kill_previous: true,
           show_provider_presets: true,
-          use_model_catalog_override: false,
         };
       }
       if (cmd === 'save_codex_config') {
@@ -96,6 +94,7 @@ describe('useAppWorkflow', () => {
       providerUrl: 'https://api.test.com/v1',
       model: 'gpt-6.3-astra',
       modelReasoningEffort: 'persistent',
+      modelCatalogOverride: false,
       modelAliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
       modelContextWindow: 272000,
       modelAutoCompactTokenLimit: 244800,
@@ -108,33 +107,20 @@ describe('useAppWorkflow', () => {
       modelReasoningEffort: 'persistent',
       modelDisplayName: undefined,
       modelAliases: undefined,
+      modelCatalogOverride: false,
       modelContextWindow: '272000',
       modelAutoCompactTokenLimit: '244800',
     });
     expect(mockedInvoke).toHaveBeenCalledWith('launch_codex_app');
   });
 
-  it('开启模型列表覆盖时，保存与切换设置应正确透传 modelAliases 并重新拉取配置', async () => {
+  it('账号配置开启模型列表覆盖时，保存与应用预设应透传 modelCatalogOverride 与 modelAliases', async () => {
     mockedInvoke.mockImplementation(async (cmd) => {
       if (cmd === 'get_app_settings') {
         return {
           codex_path: 'C:\\Program Files\\ChatGPT\\ChatGPT.exe',
           launch_kill_previous: true,
           show_provider_presets: true,
-          use_model_catalog_override: false,
-        };
-      }
-      if (cmd === 'save_app_settings') {
-        return undefined;
-      }
-      if (cmd === 'get_codex_config') {
-        return {
-          key: 'sk-test',
-          provider_url: 'https://api.test.com/v1',
-          is_enabled: true,
-          model: 'gpt-6.3-astra',
-          model_reasoning_effort: 'persistent',
-          model_aliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
         };
       }
       if (cmd === 'save_codex_config') {
@@ -147,26 +133,38 @@ describe('useAppWorkflow', () => {
     await workflow.bootstrap();
     mockedInvoke.mockClear();
 
-    const toggled = await workflow.handleToggleModelCatalogOverride(true);
-    expect(toggled).toBe(true);
-    expect(workflow.useModelCatalogOverride.value).toBe(true);
-    expect(mockedInvoke).toHaveBeenCalledWith('get_codex_config');
-    expect(workflow.currentConfig.model_aliases).toEqual([
-      { slug: 'gpt-6.3-astra', display_name: '6.3 Astra' },
-    ]);
-
     await workflow.handleSaveCurrentConfig({
       key: 'sk-test',
       providerUrl: 'https://api.test.com/v1',
       model: 'gpt-6.3-astra',
       modelReasoningEffort: 'ultra',
+      modelCatalogOverride: true,
       modelAliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
     });
     expect(mockedInvoke).toHaveBeenCalledWith(
       'save_codex_config',
       expect.objectContaining({
         modelReasoningEffort: 'ultra',
+        modelCatalogOverride: true,
         modelAliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
+      })
+    );
+    expect(workflow.currentConfig.model_catalog_override).toBe(true);
+
+    await workflow.handleSelectPreset({
+      id: 'p-override-on',
+      name: '开启覆盖预设',
+      provider_url: 'https://p-on.com/v1',
+      key: 'sk-on-key',
+      model: 'gpt-6.3-astra',
+      model_catalog_override: true,
+      model_aliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 专属' }],
+    });
+    expect(mockedInvoke).toHaveBeenLastCalledWith(
+      'save_codex_config',
+      expect.objectContaining({
+        modelCatalogOverride: true,
+        modelAliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 专属' }],
       })
     );
   });
@@ -178,7 +176,6 @@ describe('useAppWorkflow', () => {
           codex_path: 'C:\\Program Files\\ChatGPT\\ChatGPT.exe',
           launch_kill_previous: true,
           show_provider_presets: true,
-          use_model_catalog_override: false,
         };
       }
       if (cmd === 'launch_codex_app') {
@@ -285,6 +282,7 @@ describe('useAppWorkflow', () => {
     expect(mockedInvoke).toHaveBeenCalledWith(
       'save_codex_config',
       expect.objectContaining({
+        modelCatalogOverride: false,
         modelAliases: undefined,
       })
     );

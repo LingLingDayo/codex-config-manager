@@ -16,7 +16,6 @@ const {
   currentConfig,
   isLoading,
   presets,
-  useModelCatalogOverride,
   isLaunching,
   activePreset,
   isSettingsModalVisible,
@@ -65,7 +64,6 @@ onMounted(bootstrap);
         :is-launching="isLaunching"
         :presets-count="presets.length"
         :active-preset-name="activePreset?.name"
-        :model-catalog-override="useModelCatalogOverride"
         @save-config="handleSaveCurrentConfig"
         @restore-default="handleRestoreDefault"
         @save-as-preset="handleSaveAsPreset"

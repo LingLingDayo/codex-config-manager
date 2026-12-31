@@ -73,7 +73,7 @@ describe('ConfigDrawer.vue component', () => {
     wrapper.unmount();
   });
 
-  it('根据 modelCatalogOverride 清晰提示模型列表覆盖开关语义', () => {
+  it('支持在抽屉内直接切换模型列表覆盖开关并触发 update:modelCatalogOverride 事件', async () => {
     const offWrapper = mount(ConfigDrawer, {
       props: {
         visible: true,
@@ -83,10 +83,16 @@ describe('ConfigDrawer.vue component', () => {
       attachTo: document.body,
     });
 
-    expect(document.body.querySelector('.override-badge')?.textContent).toContain('未开启覆盖');
-    expect(document.body.querySelector('.override-notice')?.textContent).toContain(
-      '系统设置未开启模型列表覆盖'
-    );
+    const offSwitch = document.body.querySelector(
+      '[aria-label="切换使用软件模型列表覆盖"]'
+    ) as HTMLButtonElement;
+    expect(offSwitch).not.toBeNull();
+    expect(offSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(document.body.querySelector('.override-notice')?.textContent).toContain('未开启覆盖');
+
+    offSwitch.click();
+    await offWrapper.vm.$nextTick();
+    expect(offWrapper.emitted('update:modelCatalogOverride')?.[0]).toEqual([true]);
     offWrapper.unmount();
 
     const onWrapper = mount(ConfigDrawer, {
@@ -98,9 +104,12 @@ describe('ConfigDrawer.vue component', () => {
       attachTo: document.body,
     });
 
-    expect(document.body.querySelector('.override-badge')?.textContent).toContain('覆盖已开启');
+    const onSwitch = document.body.querySelector(
+      '[aria-label="切换使用软件模型列表覆盖"]'
+    ) as HTMLButtonElement;
+    expect(onSwitch.getAttribute('aria-checked')).toBe('true');
     expect(document.body.querySelector('.override-notice')?.textContent).toContain(
-      '6.3-astra 持续/ultra'
+      '直接切换开关不会立即生效'
     );
     onWrapper.unmount();
   });

@@ -40,12 +40,6 @@ pub fn save_app_settings(settings: AppSettings) -> Result<(), String> {
     fs::write(&settings_path, content)
         .map_err(|e| format!("写入设置文件失败: {}", e))?;
 
-    if settings.use_model_catalog_override {
-        crate::commands::config::sync_existing_managed_model_catalog(&codex_dir)?;
-    } else {
-        crate::commands::config::cleanup_managed_model_catalog(&codex_dir)?;
-    }
-
     Ok(())
 }
 
@@ -419,14 +413,7 @@ pub fn launch_codex_app() -> Result<LaunchResult, String> {
         p.file_name().map(|n| n.to_string_lossy().to_string())
     };
 
-    // 2. 启动前兜底同步自管模型目录开关状态，防止旧版注入残留覆盖
-    if !settings.use_model_catalog_override {
-        if let Ok(codex_dir) = get_codex_dir() {
-            crate::commands::config::cleanup_managed_model_catalog(&codex_dir)?;
-        }
-    }
-
-    // 3. 检查是否存在运行中的实例并处理查杀
+    // 2. 检查是否存在运行中的实例并处理查杀
     let was_running = is_codex_running(custom_exe_name.as_deref());
     let mut killed_previous = false;
 
@@ -442,7 +429,7 @@ pub fn launch_codex_app() -> Result<LaunchResult, String> {
         killed_previous = true;
     }
 
-    // 4. 执行拉起
+    // 3. 执行拉起
     spawn_target(&target)?;
 
     let message = if killed_previous {
@@ -469,24 +456,22 @@ mod tests {
         assert_eq!(settings.codex_path, "");
         assert!(settings.launch_kill_previous);
         assert!(settings.show_provider_presets);
-        assert!(!settings.use_model_catalog_override);
     }
 
     #[test]
     fn test_app_settings_serialization() {
+        // 兼容历史遗留字段（如 custom_model / use_model_catalog_override），反序列化时自动忽略
         let json = r#"{"codex_path":"C:\\test.exe","custom_model":"gpt-4o","launch_kill_previous":false,"show_provider_presets":false,"use_model_catalog_override":true}"#;
         let parsed: AppSettings = serde_json::from_str(json).unwrap();
         assert_eq!(parsed.codex_path, "C:\\test.exe");
         assert!(!parsed.launch_kill_previous);
         assert!(!parsed.show_provider_presets);
-        assert!(parsed.use_model_catalog_override);
 
         let default_json = r#"{}"#;
         let parsed_default: AppSettings = serde_json::from_str(default_json).unwrap();
         assert_eq!(parsed_default.codex_path, "");
         assert!(parsed_default.launch_kill_previous);
         assert!(parsed_default.show_provider_presets);
-        assert!(!parsed_default.use_model_catalog_override);
     }
 
     #[test]

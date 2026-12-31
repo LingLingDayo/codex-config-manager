@@ -29,101 +29,8 @@ pub use patcher::{
     remove_context_limit_fields_from_lines,
 };
 
-/// 安全清理 config(_dev).toml 顶层指向本工具自管目录文件的 model_catalog_json 行
-/// 保留用户注释、排列、无关字段及第三方目录配置；不物理删除 ccm-model-catalog(_dev).json
-pub fn cleanup_managed_model_catalog(codex_dir: &Path) -> Result<bool, String> {
-    let (config_file, _) = config_file_names();
-    let config_path = codex_dir.join(config_file);
-    if !config_path.exists() {
-        return Ok(false);
-    }
-
-    let config_content =
-        fs::read_to_string(&config_path).map_err(|e| format!("读取 {} 失败: {}", config_file, e))?;
-    let mut lines: Vec<String> = config_content.lines().map(|s| s.to_string()).collect();
-
-    let changed = catalog::comment_out_managed_model_catalog_json_in_lines(
-        &mut lines,
-        codex_dir,
-        default_catalog_file_name(),
-    );
-    if !changed {
-        return Ok(false);
-    }
-
-    let new_content = toml_utils::join_lines_preserving_style(&config_content, &lines);
-    fs::write(&config_path, new_content)
-        .map_err(|e| format!("写入 {} 失败: {}", config_file, e))?;
-    Ok(true)
-}
-
-/// 当显式开启模型目录覆盖且磁盘上已存在自管目录文件时，执行自愈刷新并重新挂载顶层 model_catalog_json
-pub fn sync_existing_managed_model_catalog(codex_dir: &Path) -> Result<bool, String> {
-    let catalog_file_name = default_catalog_file_name();
-    let catalog_path = codex_dir.join(catalog_file_name);
-    if !catalog_path.exists() {
-        return Ok(false);
-    }
-
-    let existing = fs::read_to_string(&catalog_path)
-        .map_err(|e| format!("读取模型目录文件失败: {}", e))?;
-    let official_models = catalog::load_official_models_from_cache(codex_dir);
-    let effective_content = if let Some(refreshed) =
-        catalog::refresh_existing_catalog_with_official(&existing, &official_models)?
-    {
-        fs::write(&catalog_path, &refreshed)
-            .map_err(|e| format!("写入模型目录文件失败: {}", e))?;
-        refreshed
-    } else {
-        existing
-    };
-
-    let has_models = serde_json::from_str::<serde_json::Value>(&effective_content)
-        .ok()
-        .and_then(|v| {
-            v.get("models")
-                .and_then(|m| m.as_array().map(|a| !a.is_empty()))
-        })
-        .unwrap_or(false);
-    if !has_models {
-        return Ok(false);
-    }
-
-    let (config_file, _) = config_file_names();
-    let config_path = codex_dir.join(config_file);
-    let config_content = if config_path.exists() {
-        fs::read_to_string(&config_path)
-            .map_err(|e| format!("读取 {} 失败: {}", config_file, e))?
-    } else {
-        String::new()
-    };
-
-    let mut lines: Vec<String> = config_content.lines().map(|s| s.to_string()).collect();
-    let before = lines.clone();
-    catalog::apply_model_catalog_json_to_lines(&mut lines, catalog_file_name);
-    if lines == before {
-        return Ok(false);
-    }
-
-    let new_content = toml_utils::join_lines_preserving_style(&config_content, &lines);
-    fs::write(&config_path, new_content)
-        .map_err(|e| format!("写入 {} 失败: {}", config_file, e))?;
-    Ok(true)
-}
-
-#[tauri::command]
-pub fn get_model_reasoning_spec(slug: Option<String>) -> Result<ModelReasoningSpecDto, String> {
-    let raw = slug.unwrap_or_default();
-    let spec = catalog::resolve_model_reasoning_spec(&raw);
-    Ok(ModelReasoningSpecDto {
-        default_level: spec.default_level.to_string(),
-        supported_levels: spec.supported_levels.iter().map(|s| s.to_string()).collect(),
-    })
-}
-
-#[tauri::command]
-pub fn get_codex_config() -> Result<CodexConfig, String> {
-    let codex_dir = get_codex_dir()?;
+/// 读取指定目录下的 Codex 配置（含模型列表覆盖开关与自管模型目录）
+pub(crate) fn get_codex_config_in_dir(codex_dir: &Path) -> Result<CodexConfig, String> {
     let (config_file, auth_file) = config_file_names();
     let config_path = codex_dir.join(config_file);
     let auth_path = codex_dir.join(auth_file);
@@ -142,14 +49,20 @@ pub fn get_codex_config() -> Result<CodexConfig, String> {
 
     // 依据 config.toml 中生效的 model_catalog_json 定位并读取模型目录文件
     // 严格隔离原则：仅读取本工具自管的专属目录文件，绝不读取第三方工具的文件
-    let catalog_content = config_content.as_deref().and_then(|content| {
+    let managed_catalog_file = config_content.as_deref().and_then(|content| {
         let lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
         let catalog_file = catalog::parse_active_catalog_file_from_lines(&lines)?;
-        if !catalog::is_managed_catalog_value(&codex_dir, &catalog_file, default_catalog_file_name())
+        if catalog::is_managed_catalog_value(codex_dir, &catalog_file, default_catalog_file_name())
         {
-            return None;
+            Some(catalog_file)
+        } else {
+            None
         }
-        let catalog_path = catalog::resolve_catalog_path(&codex_dir, &catalog_file);
+    });
+    let is_managed_catalog_active = managed_catalog_file.is_some();
+
+    let catalog_content = managed_catalog_file.and_then(|catalog_file| {
+        let catalog_path = catalog::resolve_catalog_path(codex_dir, &catalog_file);
         if catalog_path.exists() {
             let raw = fs::read_to_string(&catalog_path).ok()?;
             // 启动时自愈：历史目录文件里 summary=none 会让部分网关卡死，主动纠正并写回，
@@ -165,11 +78,29 @@ pub fn get_codex_config() -> Result<CodexConfig, String> {
         }
     });
 
-    Ok(parser::parse_codex_config_from_content(
+    let mut config = parser::parse_codex_config_from_content(
         config_content.as_deref(),
         auth_content.as_deref(),
         catalog_content.as_deref(),
-    ))
+    );
+    config.model_catalog_override = is_managed_catalog_active;
+    Ok(config)
+}
+
+#[tauri::command]
+pub fn get_model_reasoning_spec(slug: Option<String>) -> Result<ModelReasoningSpecDto, String> {
+    let raw = slug.unwrap_or_default();
+    let spec = catalog::resolve_model_reasoning_spec(&raw);
+    Ok(ModelReasoningSpecDto {
+        default_level: spec.default_level.to_string(),
+        supported_levels: spec.supported_levels.iter().map(|s| s.to_string()).collect(),
+    })
+}
+
+#[tauri::command]
+pub fn get_codex_config() -> Result<CodexConfig, String> {
+    let codex_dir = get_codex_dir()?;
+    get_codex_config_in_dir(&codex_dir)
 }
 
 #[tauri::command]
@@ -241,7 +172,6 @@ fn parse_optional_positive_u64(raw: &str, field_label: &str) -> Result<Option<u6
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn save_codex_config_in_dir(
     codex_dir: &Path,
-    override_enabled: bool,
     key: String,
     provider_url: String,
     model: Option<String>,
@@ -250,6 +180,7 @@ pub(crate) fn save_codex_config_in_dir(
     model_aliases: Option<Vec<ModelAlias>>,
     model_context_window: Option<String>,
     model_auto_compact_token_limit: Option<String>,
+    model_catalog_override: Option<bool>,
 ) -> Result<(), String> {
     let parsed_context_window = model_context_window
         .as_deref()
@@ -295,98 +226,61 @@ pub(crate) fn save_codex_config_in_dir(
     }
 
     let catalog_file_name = default_catalog_file_name();
-    if !override_enabled {
-        // 默认关闭模型目录覆盖：不创建/写入自管目录文件，仅安全注释旧的自管 model_catalog_json 行
-        catalog::comment_out_managed_model_catalog_json_in_lines(
-            &mut lines,
-            codex_dir,
-            catalog_file_name,
-        );
-    } else if let Some(ref aliases) = model_aliases {
-        // 处理模型别名：优先写入多项别名列表；未提供时回退到单个别名字段
-        persist_managed_catalog(codex_dir, &mut lines, aliases)?;
-    } else if let Some(ref dn) = model_display_name {
-        let slug = match &model {
-            Some(m) if !m.trim().is_empty() => m.trim().to_string(),
-            _ => {
-                let active = parser::parse_active_model_from_lines(&lines);
-                if active.is_empty() && !dn.trim().is_empty() {
-                    "gpt-5.6-sol".to_string()
-                } else {
-                    active
-                }
-            }
-        };
-        if !slug.is_empty() {
-            let trimmed_dn = dn.trim();
-            let catalog_path = codex_dir.join(catalog_file_name);
-
-            if !trimmed_dn.is_empty() {
-                // 1. 设置别名：强制将 config.toml 中的 model_catalog_json 统一指向本工具专属文件
-                catalog::apply_model_catalog_json_to_lines(&mut lines, catalog_file_name);
-
-                let existing = if catalog_path.exists() {
-                    Some(
-                        fs::read_to_string(&catalog_path)
-                            .map_err(|e| format!("读取模型目录文件失败: {}", e))?,
-                    )
-                } else {
-                    None
-                };
-                let official_models = catalog::load_official_models_from_cache(codex_dir);
-                if let Some(new_content) = catalog::apply_display_name_to_catalog_with_official(
-                    existing.as_deref(),
-                    &slug,
-                    trimmed_dn,
-                    &official_models,
-                )? {
-                    fs::write(&catalog_path, new_content)
-                        .map_err(|e| format!("写入模型目录文件失败: {}", e))?;
-                }
-            } else {
-                // 2. 清除别名：如果专属文件存在，在专属文件中清除该 slug 的别名
-                if catalog_path.exists() {
-                    let existing = fs::read_to_string(&catalog_path)
-                        .map_err(|e| format!("读取模型目录文件失败: {}", e))?;
-                    let official_models = catalog::load_official_models_from_cache(codex_dir);
-                    if let Some(new_content) =
-                        catalog::apply_display_name_to_catalog_with_official(
-                            Some(&existing),
-                            &slug,
-                            "",
-                            &official_models,
-                        )?
-                    {
-                        // 检查 models 数组是否已空，若已空则删除专属文件并注释掉 config.toml 中的自管配置
-                        let is_empty_models = serde_json::from_str::<serde_json::Value>(&new_content)
-                            .ok()
-                            .and_then(|v| {
-                                v.get("models")
-                                    .and_then(|m| m.as_array().map(|a| a.is_empty()))
-                            })
-                            .unwrap_or(false);
-
-                        if is_empty_models {
-                            let _ = fs::remove_file(&catalog_path);
-                            catalog::comment_out_managed_model_catalog_json_in_lines(
-                                &mut lines,
-                                codex_dir,
-                                catalog_file_name,
-                            );
+    match model_catalog_override {
+        Some(false) => {
+            // 关闭模型列表覆盖：不创建/修改自管目录文件，仅安全注释旧的自管 model_catalog_json 行
+            catalog::comment_out_managed_model_catalog_json_in_lines(
+                &mut lines,
+                codex_dir,
+                catalog_file_name,
+            );
+        }
+        Some(true) => {
+            if let Some(ref aliases) = model_aliases {
+                persist_managed_catalog(codex_dir, &mut lines, aliases)?;
+            } else if let Some(ref dn) = model_display_name {
+                let slug = match &model {
+                    Some(m) if !m.trim().is_empty() => m.trim().to_string(),
+                    _ => {
+                        let active = parser::parse_active_model_from_lines(&lines);
+                        if active.is_empty() && !dn.trim().is_empty() {
+                            "gpt-5.6-sol".to_string()
                         } else {
-                            fs::write(&catalog_path, new_content)
-                                .map_err(|e| format!("写入模型目录文件失败: {}", e))?;
+                            active
                         }
                     }
+                };
+                let trimmed_dn = dn.trim();
+                let catalog_path = codex_dir.join(catalog_file_name);
+                if !slug.is_empty() && !trimmed_dn.is_empty() {
+                    catalog::apply_model_catalog_json_to_lines(&mut lines, catalog_file_name);
+                    let existing = if catalog_path.exists() {
+                        Some(
+                            fs::read_to_string(&catalog_path)
+                                .map_err(|e| format!("读取模型目录文件失败: {}", e))?,
+                        )
+                    } else {
+                        None
+                    };
+                    let official_models = catalog::load_official_models_from_cache(codex_dir);
+                    if let Some(new_content) = catalog::apply_display_name_to_catalog_with_official(
+                        existing.as_deref(),
+                        &slug,
+                        trimmed_dn,
+                        &official_models,
+                    )? {
+                        fs::write(&catalog_path, new_content)
+                            .map_err(|e| format!("写入模型目录文件失败: {}", e))?;
+                    }
                 } else {
-                    // 若专属文件原本就不存在，且当前 config.toml 顶层有指向专属文件的生效行，则安全注释掉
-                    catalog::comment_out_managed_model_catalog_json_in_lines(
-                        &mut lines,
-                        codex_dir,
-                        catalog_file_name,
-                    );
+                    ensure_existing_or_empty_managed_catalog(codex_dir, &mut lines)?;
                 }
+            } else {
+                ensure_existing_or_empty_managed_catalog(codex_dir, &mut lines)?;
             }
+        }
+        None => {
+            // 未指定模型列表覆盖开关（如局部保存），保持现有 model_catalog_json 与目录文件状态不变
         }
     }
 
@@ -425,15 +319,12 @@ pub fn save_codex_config(
     model_aliases: Option<Vec<ModelAlias>>,
     model_context_window: Option<String>,
     model_auto_compact_token_limit: Option<String>,
+    model_catalog_override: Option<bool>,
 ) -> Result<(), String> {
     let codex_dir = get_codex_dir()?;
-    let override_enabled = crate::commands::settings::get_app_settings()
-        .unwrap_or_default()
-        .use_model_catalog_override;
 
     save_codex_config_in_dir(
         &codex_dir,
-        override_enabled,
         key,
         provider_url,
         model,
@@ -442,7 +333,37 @@ pub fn save_codex_config(
         model_aliases,
         model_context_window,
         model_auto_compact_token_limit,
+        model_catalog_override,
     )
+}
+
+/// 当显式开启覆盖但未传入具体模型列表时，刷新存量自管目录（或创建空目录文件）并挂载顶层配置
+fn ensure_existing_or_empty_managed_catalog(
+    codex_dir: &Path,
+    lines: &mut Vec<String>,
+) -> Result<(), String> {
+    let catalog_file_name = default_catalog_file_name();
+    let catalog_path = codex_dir.join(catalog_file_name);
+
+    if catalog_path.exists() {
+        let existing = fs::read_to_string(&catalog_path)
+            .map_err(|e| format!("读取模型目录文件失败: {}", e))?;
+        let official_models = catalog::load_official_models_from_cache(codex_dir);
+        if let Some(refreshed) =
+            catalog::refresh_existing_catalog_with_official(&existing, &official_models)?
+        {
+            fs::write(&catalog_path, refreshed)
+                .map_err(|e| format!("写入模型目录文件失败: {}", e))?;
+        }
+    } else {
+        let empty_catalog = serde_json::to_string_pretty(&serde_json::json!({ "models": [] }))
+            .map_err(|e| format!("序列化模型目录失败: {}", e))?;
+        fs::write(&catalog_path, empty_catalog)
+            .map_err(|e| format!("写入模型目录文件失败: {}", e))?;
+    }
+
+    catalog::apply_model_catalog_json_to_lines(lines, catalog_file_name);
+    Ok(())
 }
 
 fn persist_managed_catalog(
@@ -459,50 +380,22 @@ fn persist_managed_catalog(
     };
 
     let official_models = catalog::load_official_models_from_cache(codex_dir);
-    let Some(new_content) = catalog::apply_model_aliases_to_catalog_with_official(
+    if let Some(new_content) = catalog::apply_model_aliases_to_catalog_with_official(
         existing.as_deref(),
         aliases,
         &official_models,
-    )?
-    else {
-        // 内容无变化时仍需确保顶层 model_catalog_json 指向自管文件（若目录非空）
-        if let Some(ref content) = existing {
-            let has_models = serde_json::from_str::<serde_json::Value>(content)
-                .ok()
-                .and_then(|v| {
-                    v.get("models")
-                        .and_then(|m| m.as_array().map(|a| !a.is_empty()))
-                })
-                .unwrap_or(false);
-            if has_models {
-                catalog::apply_model_catalog_json_to_lines(lines, catalog_file_name);
-            }
-        }
-        return Ok(());
-    };
-
-    let is_empty_models = serde_json::from_str::<serde_json::Value>(&new_content)
-        .ok()
-        .and_then(|v| {
-            v.get("models")
-                .and_then(|m| m.as_array().map(|a| a.is_empty()))
-        })
-        .unwrap_or(false);
-
-    if is_empty_models {
-        if catalog_path.exists() {
-            let _ = fs::remove_file(&catalog_path);
-        }
-        catalog::comment_out_managed_model_catalog_json_in_lines(
-            lines,
-            codex_dir,
-            catalog_file_name,
-        );
-        return Ok(());
+    )? {
+        fs::write(&catalog_path, new_content)
+            .map_err(|e| format!("写入模型目录文件失败: {}", e))?;
+    } else if !catalog_path.exists() {
+        // 显式开启覆盖且别名列表为空时仍创建自管目录文件，确保配置落盘与往返状态一致
+        let empty_catalog = serde_json::to_string_pretty(&serde_json::json!({ "models": [] }))
+            .map_err(|e| format!("序列化模型目录失败: {}", e))?;
+        fs::write(&catalog_path, empty_catalog)
+            .map_err(|e| format!("写入模型目录文件失败: {}", e))?;
     }
 
     catalog::apply_model_catalog_json_to_lines(lines, catalog_file_name);
-    fs::write(&catalog_path, new_content).map_err(|e| format!("写入模型目录文件失败: {}", e))?;
     Ok(())
 }
 
@@ -638,7 +531,6 @@ mod tests {
         // 同时保留 v1.4.0 的 BaseURL 补齐、上下文限制写入与废弃键清理
         save_codex_config_in_dir(
             &dir,
-            false,
             "sk-demo".to_string(),
             "https://api.example.com".to_string(),
             Some("gpt-6.3-astra".to_string()),
@@ -647,6 +539,7 @@ mod tests {
             Some(aliases.clone()),
             Some("272000".to_string()),
             Some("244800".to_string()),
+            Some(false),
         )
         .unwrap();
 
@@ -664,10 +557,13 @@ mod tests {
         let unchanged_catalog = fs::read_to_string(&catalog_path).unwrap();
         assert!(unchanged_catalog.contains("6.3 Astra\""));
 
+        let loaded_off = get_codex_config_in_dir(&dir).unwrap();
+        assert!(!loaded_off.model_catalog_override);
+        assert!(loaded_off.model_aliases.is_empty());
+
         // 校验自动压缩阈值不能超过上下文窗口（v1.4.0 约束）
         assert!(save_codex_config_in_dir(
             &dir,
-            false,
             "sk-demo".to_string(),
             "https://api.example.com".to_string(),
             None,
@@ -676,6 +572,7 @@ mod tests {
             None,
             Some("128000".to_string()),
             Some("200000".to_string()),
+            Some(false),
         )
         .is_err());
 
@@ -705,7 +602,6 @@ mod tests {
 
         save_codex_config_in_dir(
             &dir,
-            true,
             "sk-demo".to_string(),
             "https://api.example.com".to_string(),
             Some("gpt-6.3-astra".to_string()),
@@ -714,6 +610,7 @@ mod tests {
             Some(aliases),
             None,
             None,
+            Some(true),
         )
         .unwrap();
 
@@ -727,29 +624,86 @@ mod tests {
             entry["model_messages"]["persistent_turn_budget"]["budget_seconds"],
             86400
         );
+
+        let loaded_on = get_codex_config_in_dir(&dir).unwrap();
+        assert!(loaded_on.model_catalog_override);
+        assert_eq!(loaded_on.model_aliases.len(), 1);
+        assert_eq!(loaded_on.model_aliases[0].display_name, "6.3 Astra 新");
     }
 
     #[test]
-    fn test_toggle_off_and_on_syncs_managed_catalog_without_touching_third_party() {
-        let dir = make_temp_dir("toggle-sync");
+    fn test_save_override_creates_catalog_and_preserves_third_party_when_disabled() {
+        let dir = make_temp_dir("account-override-lifecycle");
         let (config_file, _) = config_file_names();
         let catalog_file = default_catalog_file_name();
         let config_path = dir.join(config_file);
         let catalog_path = dir.join(catalog_file);
 
-        // 第三方目录配置不应被 cleanup 修改
+        // 1. 第三方目录配置在关闭覆盖时不应被误注释，且读回 model_catalog_override 为 false
         fs::write(
             &config_path,
             "# 保留注释\nmodel_catalog_json = \"third-party.json\"\n",
         )
         .unwrap();
-        assert!(!cleanup_managed_model_catalog(&dir).unwrap());
-        assert_eq!(
-            fs::read_to_string(&config_path).unwrap(),
-            "# 保留注释\nmodel_catalog_json = \"third-party.json\"\n"
-        );
+        save_codex_config_in_dir(
+            &dir,
+            "sk-third".to_string(),
+            "https://api.example.com".to_string(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(false),
+        )
+        .unwrap();
+        let after_third_party = fs::read_to_string(&config_path).unwrap();
+        assert!(after_third_party.contains("model_catalog_json = \"third-party.json\""));
+        assert!(!catalog_path.exists());
+        let loaded_third_party = get_codex_config_in_dir(&dir).unwrap();
+        assert!(!loaded_third_party.model_catalog_override);
 
-        // 写入存量自管目录后切换开启 -> 自动自愈刷新并重新挂载顶层 model_catalog_json
+        // 2. 开启覆盖且目录文件尚不存在、别名列表为空 -> 仍创建软件自管模型列表文件并挂载
+        fs::write(&config_path, "# 保留注释\nmodel = \"gpt-6.3-astra\"\n").unwrap();
+        save_codex_config_in_dir(
+            &dir,
+            "sk-empty".to_string(),
+            "https://api.example.com".to_string(),
+            Some("gpt-6.3-astra".to_string()),
+            None,
+            None,
+            Some(vec![]),
+            None,
+            None,
+            Some(true),
+        )
+        .unwrap();
+        assert!(catalog_path.exists(), "开启覆盖保存配置时应创建自管模型目录文件");
+        let created_json: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&catalog_path).unwrap()).unwrap();
+        assert_eq!(created_json["models"].as_array().unwrap().len(), 0);
+        let loaded_empty = get_codex_config_in_dir(&dir).unwrap();
+        assert!(loaded_empty.model_catalog_override);
+        assert!(loaded_empty.model_aliases.is_empty());
+
+        // 3. 未传 model_catalog_override（None）的局部保存应保留既有挂载状态
+        save_codex_config_in_dir(
+            &dir,
+            "sk-partial".to_string(),
+            "https://api.example.com".to_string(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(get_codex_config_in_dir(&dir).unwrap().model_catalog_override);
+
+        // 4. 存量自管目录在显式开启且不传新列表时自愈刷新并重新挂载
         fs::write(
             &config_path,
             format!(
@@ -763,8 +717,19 @@ mod tests {
             r#"{ "models": [ { "slug": "gpt-6.3-astra", "display_name": "Astra" } ] }"#,
         )
         .unwrap();
-
-        assert!(sync_existing_managed_model_catalog(&dir).unwrap());
+        save_codex_config_in_dir(
+            &dir,
+            "sk-heal".to_string(),
+            "https://api.example.com".to_string(),
+            Some("gpt-6.3-astra".to_string()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(true),
+        )
+        .unwrap();
         let remounted = fs::read_to_string(&config_path).unwrap();
         assert!(remounted.contains(&format!("\nmodel_catalog_json = \"{}\"\n", catalog_file)));
         let healed: serde_json::Value =
@@ -777,11 +742,6 @@ mod tests {
             .collect();
         assert!(efforts.contains(&"ultra"));
         assert!(efforts.contains(&"persistent"));
-
-        // 再次关闭 -> 仅注释顶层自管行，保留注释与换行风格
-        assert!(cleanup_managed_model_catalog(&dir).unwrap());
-        let cleaned = fs::read_to_string(&config_path).unwrap();
-        assert!(cleaned.contains(&format!("\n# model_catalog_json = \"{}\"\n", catalog_file)));
     }
 
     #[test]

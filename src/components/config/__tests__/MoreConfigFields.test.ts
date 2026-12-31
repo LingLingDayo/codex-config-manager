@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import MoreConfigFields, { MORE_CONFIG_META } from '../MoreConfigFields.vue';
-import { useSettings, resetSettingsState } from '../../../composables/useSettings';
 
 vi.mock('../../../utils/modelFetcher', () => ({
   fetchProviderModels: vi.fn().mockResolvedValue([]),
@@ -13,7 +12,6 @@ vi.mock('../../../utils/modelFetcher', () => ({
 describe('MoreConfigFields.vue component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    resetSettingsState();
   });
 
   it('正确渲染 5 个无嵌套卡片的核心配置项及其单一事实来源的标题与说明文本', () => {
@@ -79,25 +77,27 @@ describe('MoreConfigFields.vue component', () => {
     expect(wrapper.find('.field-auto-compact').exists()).toBe(true);
   });
 
-  it('根据 modelCatalogOverride 或系统设置联动展示模型列表覆盖状态', async () => {
-    const { settings } = useSettings();
-    settings.value.use_model_catalog_override = false;
-
+  it('在模型列表标题行直接提供覆盖开关并触发 update:modelCatalogOverride 事件', async () => {
     const wrapper = mount(MoreConfigFields, {
       props: {
         model: '',
+        modelCatalogOverride: false,
       },
     });
 
-    expect(wrapper.find('.override-badge').text()).toBe('未开启覆盖');
-    expect(wrapper.find('.override-badge').classes()).not.toContain('active');
-    expect(wrapper.find('.override-notice').text()).toContain('系统设置未开启模型列表覆盖');
+    const toggleSwitch = wrapper.find('[aria-label="切换使用软件模型列表覆盖"]');
+    expect(toggleSwitch.exists()).toBe(true);
+    expect(toggleSwitch.attributes('aria-checked')).toBe('false');
+    expect(wrapper.find('.override-notice').text()).toContain('未开启覆盖');
+    expect(wrapper.find('.override-notice').text()).not.toContain('系统设置');
     expect(wrapper.find('.model-alias-list').classes()).toContain('is-inactive-override');
 
+    await toggleSwitch.trigger('click');
+    expect(wrapper.emitted('update:modelCatalogOverride')?.[0]).toEqual([true]);
+
     await wrapper.setProps({ modelCatalogOverride: true });
-    expect(wrapper.find('.override-badge').text()).toBe('覆盖已开启');
-    expect(wrapper.find('.override-badge').classes()).toContain('active');
-    expect(wrapper.find('.override-notice').text()).toContain('6.3-astra 持续/ultra');
+    expect(toggleSwitch.attributes('aria-checked')).toBe('true');
+    expect(wrapper.find('.override-notice').text()).toContain('直接切换开关不会立即生效');
     expect(wrapper.find('.model-alias-list').classes()).not.toContain('is-inactive-override');
   });
 
@@ -161,6 +161,7 @@ describe('MoreConfigFields.vue component', () => {
     expect(wrapper.find('#modal-preset-reasoning').exists()).toBe(true);
     expect(wrapper.find('#modal-preset-context-window').exists()).toBe(true);
     expect(wrapper.find('#modal-preset-auto-compact').exists()).toBe(true);
+    expect(wrapper.find('#modal-preset-catalog-override').exists()).toBe(true);
     expect(wrapper.find('.model-alias-list').exists()).toBe(true);
   });
 

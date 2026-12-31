@@ -24,7 +24,7 @@ const props = withDefaults(
     modelAutoCompactTokenLimit: '',
     apiKey: '',
     providerUrl: '',
-    modelCatalogOverride: undefined,
+    modelCatalogOverride: false,
     isDirty: false,
   }
 );
@@ -33,6 +33,7 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void;
   (e: 'update:reasoningEffort', value: string): void;
   (e: 'update:modelAliases', value: ModelAlias[]): void;
+  (e: 'update:modelCatalogOverride', value: boolean): void;
   (e: 'update:modelContextWindow', value: string): void;
   (e: 'update:modelAutoCompactTokenLimit', value: string): void;
   (e: 'close'): void;
@@ -107,6 +108,7 @@ onUnmounted(() => {
               @update:model="emit('update:modelValue', $event)"
               @update:reasoning-effort="emit('update:reasoningEffort', $event)"
               @update:model-aliases="emit('update:modelAliases', $event)"
+              @update:model-catalog-override="emit('update:modelCatalogOverride', $event)"
               @update:model-context-window="emit('update:modelContextWindow', $event)"
               @update:model-auto-compact-token-limit="emit('update:modelAutoCompactTokenLimit', $event)"
               @enter="emit('close')"

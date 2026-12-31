@@ -189,6 +189,7 @@ describe('usePresets composable', () => {
         model: 'deepseek-reasoner',
         model_reasoning_effort: 'max',
         model_aliases: [{ slug: 'deepseek-reasoner', display_name: 'DS-Reasoner' }],
+        model_catalog_override: true,
         model_context_window: 272000,
         model_auto_compact_token_limit: 244800,
       });
@@ -199,6 +200,7 @@ describe('usePresets composable', () => {
       expect(presets.value[0].model_aliases).toEqual([
         { slug: 'deepseek-reasoner', display_name: 'DS-Reasoner' },
       ]);
+      expect(presets.value[0].model_catalog_override).toBe(true);
       expect(presets.value[0].model_context_window).toBe(272000);
       expect(presets.value[0].model_auto_compact_token_limit).toBe(244800);
     });

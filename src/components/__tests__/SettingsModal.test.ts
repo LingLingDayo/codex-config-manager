@@ -44,7 +44,7 @@ describe('SettingsModal.vue component', () => {
     expect(wrapper.find('.settings-fullscreen-overlay').exists()).toBe(false);
   });
 
-  it('visible 为 true 时应正确渲染全屏弹窗、标题、路径选择器及两个切换开关', async () => {
+  it('visible 为 true 时应正确渲染全屏弹窗、标题、路径选择器与提供商预设开关，且不显示模型列表覆盖项', async () => {
     const wrapper = mount(SettingsModal, {
       props: {
         visible: true,
@@ -60,10 +60,8 @@ describe('SettingsModal.vue component', () => {
     expect(document.querySelector('.settings-title')?.textContent).toBe('系统设置');
     expect(document.body.innerHTML).toContain('Codex 安装路径');
     expect(document.body.innerHTML).toContain('显示模型提供商预设');
-    expect(document.body.innerHTML).toContain('使用软件模型列表覆盖');
     expect(document.body.innerHTML).toContain('C:\\Program Files\\ChatGPT\\ChatGPT.exe');
-    expect(document.body.innerHTML).toContain('默认关闭以保留 Codex 原生模型列表');
-    expect(document.body.innerHTML).toContain('不影响当前已选中模型');
+    expect(document.body.innerHTML).not.toContain('使用软件模型列表覆盖');
 
     const presetSwitch = document.querySelector(
       '[aria-label="切换显示模型提供商预设"]'
@@ -71,11 +69,9 @@ describe('SettingsModal.vue component', () => {
     expect(presetSwitch).not.toBeNull();
     expect(presetSwitch.getAttribute('aria-checked')).toBe('true');
 
-    const catalogSwitch = document.querySelector(
-      '[aria-label="切换使用软件模型列表覆盖"]'
-    ) as HTMLButtonElement;
-    expect(catalogSwitch).not.toBeNull();
-    expect(catalogSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(
+      document.querySelector('[aria-label="切换使用软件模型列表覆盖"]')
+    ).toBeNull();
 
     wrapper.unmount();
   });
@@ -100,33 +96,6 @@ describe('SettingsModal.vue component', () => {
         show_provider_presets: false,
       }),
     });
-
-    wrapper.unmount();
-  });
-
-  it('点击使用软件模型列表覆盖开关时应触发保存并更新状态', async () => {
-    const wrapper = mount(SettingsModal, {
-      props: {
-        visible: true,
-      },
-      attachTo: document.body,
-    });
-    await flushPromises();
-
-    const catalogSwitch = document.querySelector(
-      '[aria-label="切换使用软件模型列表覆盖"]'
-    ) as HTMLButtonElement;
-    expect(catalogSwitch.getAttribute('aria-checked')).toBe('false');
-
-    catalogSwitch.click();
-    await flushPromises();
-
-    expect(vi.mocked(invoke)).toHaveBeenCalledWith('save_app_settings', {
-      settings: expect.objectContaining({
-        use_model_catalog_override: true,
-      }),
-    });
-    expect(catalogSwitch.getAttribute('aria-checked')).toBe('true');
 
     wrapper.unmount();
   });

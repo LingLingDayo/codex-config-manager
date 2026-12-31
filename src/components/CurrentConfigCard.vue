@@ -27,13 +27,11 @@ const props = withDefaults(
     presetsCount?: number;
     activePresetName?: string;
     presets?: PresetConfig[];
-    modelCatalogOverride?: boolean;
   }>(),
   {
     isLaunching: false,
     presetsCount: 0,
     presets: () => [],
-    modelCatalogOverride: false,
   }
 );
 
@@ -52,6 +50,7 @@ const providerUrl = ref<string>('');
 const customModel = ref<string>('');
 const reasoningEffort = ref<string>('');
 const modelAliases = ref<ModelAlias[]>([]);
+const modelCatalogOverride = ref<boolean>(false);
 const modelContextWindow = ref<string>('');
 const modelAutoCompactTokenLimit = ref<string>('');
 const showKey = ref<boolean>(false);
@@ -80,6 +79,7 @@ watch(
       newVal.model,
       newVal.model_display_name
     );
+    modelCatalogOverride.value = Boolean(newVal.model_catalog_override);
     modelContextWindow.value = formatOptionalPositiveInt(newVal.model_context_window);
     modelAutoCompactTokenLimit.value = formatOptionalPositiveInt(
       newVal.model_auto_compact_token_limit
@@ -131,6 +131,7 @@ const buildConfigPayload = (): ConfigFormPayload | null => {
     model: customModel.value,
     modelReasoningEffort: reasoningEffort.value,
     modelAliases: cloneModelAliases(modelAliases.value),
+    modelCatalogOverride: modelCatalogOverride.value,
     modelContextWindow: parsedContextWindow.value,
     modelAutoCompactTokenLimit: parsedAutoCompactLimit.value,
   };
@@ -174,11 +175,11 @@ const isDirty = computed(() => {
       model: customModel.value,
       modelReasoningEffort: reasoningEffort.value,
       modelAliases: cloneModelAliases(modelAliases.value),
+      modelCatalogOverride: modelCatalogOverride.value,
       modelContextWindow: parsedContextWindow.value,
       modelAutoCompactTokenLimit: parsedAutoCompactLimit.value,
     },
-    props.config,
-    { compareAliases: props.modelCatalogOverride }
+    props.config
   );
 });
 
@@ -190,19 +191,16 @@ const matchingPreset = computed(() => {
   const parsedAutoCompactLimit = parseContextLimitInput(modelAutoCompactTokenLimit.value);
   if (parsedContextWindow.valid && parsedAutoCompactLimit.valid) {
     const exact = props.presets.find((p) =>
-      isPresetContentEqual(
-        p,
-        {
-          key: apiKey.value,
-          providerUrl: providerUrl.value,
-          model: customModel.value,
-          modelReasoningEffort: reasoningEffort.value,
-          modelAliases: modelAliases.value,
-          modelContextWindow: parsedContextWindow.value,
-          modelAutoCompactTokenLimit: parsedAutoCompactLimit.value,
-        },
-        { compareAliases: props.modelCatalogOverride }
-      )
+      isPresetContentEqual(p, {
+        key: apiKey.value,
+        providerUrl: providerUrl.value,
+        model: customModel.value,
+        modelReasoningEffort: reasoningEffort.value,
+        modelAliases: modelAliases.value,
+        modelCatalogOverride: modelCatalogOverride.value,
+        modelContextWindow: parsedContextWindow.value,
+        modelAutoCompactTokenLimit: parsedAutoCompactLimit.value,
+      })
     );
     if (exact) return exact;
   }
@@ -226,19 +224,16 @@ const isPresetModified = computed(() => {
   if (!parsedContextWindow.valid || !parsedAutoCompactLimit.valid) {
     return true;
   }
-  return !isPresetContentEqual(
-    matchingPreset.value,
-    {
-      key: apiKey.value,
-      providerUrl: providerUrl.value,
-      model: customModel.value,
-      modelReasoningEffort: reasoningEffort.value,
-      modelAliases: modelAliases.value,
-      modelContextWindow: parsedContextWindow.value,
-      modelAutoCompactTokenLimit: parsedAutoCompactLimit.value,
-    },
-    { compareAliases: props.modelCatalogOverride }
-  );
+  return !isPresetContentEqual(matchingPreset.value, {
+    key: apiKey.value,
+    providerUrl: providerUrl.value,
+    model: customModel.value,
+    modelReasoningEffort: reasoningEffort.value,
+    modelAliases: modelAliases.value,
+    modelCatalogOverride: modelCatalogOverride.value,
+    modelContextWindow: parsedContextWindow.value,
+    modelAutoCompactTokenLimit: parsedAutoCompactLimit.value,
+  });
 });
 </script>
 
@@ -324,11 +319,11 @@ const isPresetModified = computed(() => {
       v-model="customModel"
       v-model:reasoning-effort="reasoningEffort"
       v-model:model-aliases="modelAliases"
+      v-model:model-catalog-override="modelCatalogOverride"
       v-model:model-context-window="modelContextWindow"
       v-model:model-auto-compact-token-limit="modelAutoCompactTokenLimit"
       :api-key="apiKey"
       :provider-url="providerUrl"
-      :model-catalog-override="modelCatalogOverride"
       :is-dirty="isDirty"
       @close="closeConfigDrawer"
     />

@@ -36,6 +36,7 @@ const formKey = ref<string>('');
 const formModel = ref<string>('');
 const formReasoningEffort = ref<string>('');
 const formAliases = ref<ModelAlias[]>([]);
+const formModelCatalogOverride = ref<boolean>(false);
 const formContextWindow = ref<string>('');
 const formAutoCompactTokenLimit = ref<string>('');
 const isMoreExpanded = ref<boolean>(false);
@@ -60,6 +61,7 @@ const hasConfiguredMore = computed(() => {
   return Boolean(
     formModel.value.trim() ||
       formReasoningEffort.value.trim() ||
+      formModelCatalogOverride.value ||
       formContextWindow.value.trim() ||
       formAutoCompactTokenLimit.value.trim() ||
       formAliases.value.some((item) => item.slug.trim() || item.display_name.trim())
@@ -83,6 +85,7 @@ watch(
           props.initialData.model,
           props.initialData.model_display_name
         );
+        formModelCatalogOverride.value = Boolean(props.initialData.model_catalog_override);
         formContextWindow.value = formatOptionalPositiveInt(
           props.initialData.model_context_window
         );
@@ -96,6 +99,7 @@ watch(
         formModel.value = '';
         formReasoningEffort.value = '';
         formAliases.value = [];
+        formModelCatalogOverride.value = false;
         formContextWindow.value = '';
         formAutoCompactTokenLimit.value = '';
       }
@@ -183,6 +187,7 @@ const handleSubmit = () => {
     model: formModel.value.trim(),
     model_reasoning_effort: formReasoningEffort.value.trim(),
     model_aliases: cloneModelAliases(formAliases.value),
+    model_catalog_override: formModelCatalogOverride.value,
     model_context_window: parsedContextWindow.value,
     model_auto_compact_token_limit: parsedAutoCompactLimit.value,
   });
@@ -348,6 +353,7 @@ onUnmounted(() => {
                 v-model:model="formModel"
                 v-model:reasoning-effort="formReasoningEffort"
                 v-model:model-aliases="formAliases"
+                v-model:model-catalog-override="formModelCatalogOverride"
                 v-model:model-context-window="formContextWindow"
                 v-model:model-auto-compact-token-limit="formAutoCompactTokenLimit"
                 :api-key="formKey"

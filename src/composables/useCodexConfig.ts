@@ -18,11 +18,7 @@ import { useToast } from './useToast';
 
 const CODEX_CONFIG_STORAGE_KEY = 'codex_current_config';
 
-export function isConfigDirty(
-  form: ConfigFormPayload,
-  persisted: CodexConfig,
-  options?: { compareAliases?: boolean }
-): boolean {
+export function isConfigDirty(form: ConfigFormPayload, persisted: CodexConfig): boolean {
   if (form.key.trim() !== (persisted.key || '').trim()) return true;
   if (normalizeUrl(form.providerUrl) !== normalizeUrl(persisted.provider_url || '')) return true;
   if ((form.model ?? '').trim() !== (persisted.model || '').trim()) return true;
@@ -46,7 +42,10 @@ export function isConfigDirty(
   ) {
     return true;
   }
-  if (options?.compareAliases) {
+  const formOverride = Boolean(form.modelCatalogOverride);
+  const persistedOverride = Boolean(persisted.model_catalog_override);
+  if (formOverride !== persistedOverride) return true;
+  if (formOverride) {
     const left = normalizeModelAliases(form.modelAliases);
     const right = normalizeModelAliases(persisted.model_aliases);
     if (!modelAliasesEqual(left, right)) return true;
@@ -63,6 +62,7 @@ function createEmptyConfig(): CodexConfig {
     model_reasoning_effort: '',
     model_display_name: '',
     model_aliases: [],
+    model_catalog_override: false,
     model_context_window: null,
     model_auto_compact_token_limit: null,
   };
@@ -87,6 +87,7 @@ function hydrateConfig(source: Partial<CodexConfig> | null | undefined) {
     (item) => item.slug === (currentConfig.model || '').trim()
   );
   currentConfig.model_display_name = activeAlias?.display_name || source.model_display_name || '';
+  currentConfig.model_catalog_override = Boolean(source.model_catalog_override);
   currentConfig.model_context_window = normalizePositiveInt(source.model_context_window);
   currentConfig.model_auto_compact_token_limit = normalizePositiveInt(
     source.model_auto_compact_token_limit
@@ -152,6 +153,7 @@ export function useCodexConfig() {
     const modelDisplayName = payload?.modelDisplayName;
     const modelAliases =
       payload?.modelAliases !== undefined ? normalizeModelAliases(payload.modelAliases) : undefined;
+    const modelCatalogOverride = payload?.modelCatalogOverride;
     const modelContextWindow = payload?.modelContextWindow;
     const modelAutoCompactTokenLimit = payload?.modelAutoCompactTokenLimit;
 
@@ -200,6 +202,7 @@ export function useCodexConfig() {
             modelReasoningEffort !== undefined ? modelReasoningEffort.trim() : undefined,
           modelDisplayName: modelDisplayName !== undefined ? modelDisplayName.trim() : undefined,
           modelAliases,
+          modelCatalogOverride,
           modelContextWindow:
             normalizedContextWindow !== undefined
               ? normalizedContextWindow === null
@@ -224,7 +227,13 @@ export function useCodexConfig() {
       if (modelReasoningEffort !== undefined) {
         currentConfig.model_reasoning_effort = modelReasoningEffort.trim();
       }
-      if (modelAliases !== undefined) {
+      if (modelCatalogOverride !== undefined) {
+        currentConfig.model_catalog_override = modelCatalogOverride;
+      }
+      if (modelCatalogOverride === false) {
+        currentConfig.model_aliases = [];
+        currentConfig.model_display_name = '';
+      } else if (modelAliases !== undefined) {
         currentConfig.model_aliases = cloneModelAliases(modelAliases);
         const activeSlug = (currentConfig.model || '').trim();
         currentConfig.model_display_name =

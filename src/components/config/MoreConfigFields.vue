@@ -30,7 +30,7 @@ export const MORE_CONFIG_META = {
   aliases: {
     label: '模型列表',
     title:
-      '左侧为模型 ID，右侧为显示别名。仅当「系统设置」开启「使用软件模型列表覆盖」时，保存或启动才会同步至 Codex 模型选择器。',
+      '左侧为模型 ID，右侧为显示别名。开启覆盖后，应用或保存当前配置时将生成软件自管模型列表文件（支持 6.3-astra 持续/ultra）并覆盖 Codex 原生模型；仅切换开关不会立即生效。',
   },
 } as const;
 </script>
@@ -39,9 +39,9 @@ export const MORE_CONFIG_META = {
 import { computed, ref, watch } from 'vue';
 import SettingInput from '../settings/SettingInput.vue';
 import SettingSelect from '../settings/SettingSelect.vue';
+import SettingSwitch from '../settings/SettingSwitch.vue';
 import ModelSelect from './ModelSelect.vue';
 import ModelAliasList from './ModelAliasList.vue';
-import { useSettings } from '../../composables/useSettings';
 import {
   fetchModelReasoningSpec,
   mapReasoningLevelsToOptions,
@@ -76,7 +76,7 @@ const props = withDefaults(
     idPrefix: '',
     apiKey: '',
     providerUrl: '',
-    modelCatalogOverride: undefined,
+    modelCatalogOverride: false,
   }
 );
 
@@ -85,26 +85,20 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void;
   (e: 'update:reasoningEffort', value: string): void;
   (e: 'update:modelAliases', value: ModelAlias[]): void;
+  (e: 'update:modelCatalogOverride', value: boolean): void;
   (e: 'update:modelContextWindow', value: string): void;
   (e: 'update:modelAutoCompactTokenLimit', value: string): void;
   (e: 'enter'): void;
 }>();
 
-const { settings } = useSettings();
 const fetchedModels = ref<string[]>([]);
 
 const resolvedModel = computed(() => props.model || props.modelValue || '');
 
-const isCatalogOverrideEnabled = computed(() =>
-  props.modelCatalogOverride !== undefined
-    ? props.modelCatalogOverride
-    : Boolean(settings.value.use_model_catalog_override)
-);
-
 const overrideNoticeText = computed(() =>
-  isCatalogOverrideEnabled.value
-    ? '系统设置已开启覆盖，保存或启动时同步（支持 6.3-astra 持续/ultra）。'
-    : '系统设置未开启模型列表覆盖，此列表仅保存，不覆盖 Codex 原生模型。'
+  props.modelCatalogOverride
+    ? '已开启覆盖，保存或应用此配置时将生成模型列表文件（支持 6.3-astra 持续/ultra，直接切换开关不会立即生效）。'
+    : '未开启覆盖，此列表仅随配置保存，应用时不覆盖 Codex 原生模型。'
 );
 
 const availableReasoningOptions = ref(REASONING_EFFORT_OPTIONS);
@@ -139,6 +133,9 @@ const autoCompactInputId = computed(() =>
 );
 const aliasesListId = computed(() =>
   props.idPrefix ? `${props.idPrefix}-aliases` : 'model-aliases'
+);
+const catalogOverrideSwitchId = computed(() =>
+  props.idPrefix ? `${props.idPrefix}-catalog-override` : 'model-catalog-override-switch'
 );
 
 const handleModelUpdate = (val: string) => {
@@ -259,14 +256,24 @@ const handleAutoCompactUpdate = (val: string) => {
         <span class="field-label" :title="MORE_CONFIG_META.aliases.title">
           {{ MORE_CONFIG_META.aliases.label }}
         </span>
-        <span
-          class="override-badge"
-          :class="{ active: isCatalogOverrideEnabled }"
-        >
-          {{ isCatalogOverrideEnabled ? '覆盖已开启' : '未开启覆盖' }}
-        </span>
+        <div class="override-control">
+          <label
+            class="override-control-label"
+            :class="{ active: modelCatalogOverride }"
+            :for="catalogOverrideSwitchId"
+            :title="MORE_CONFIG_META.aliases.title"
+          >
+            覆盖原生模型
+          </label>
+          <SettingSwitch
+            :id="catalogOverrideSwitchId"
+            :model-value="modelCatalogOverride"
+            aria-label="切换使用软件模型列表覆盖"
+            @update:model-value="emit('update:modelCatalogOverride', $event)"
+          />
+        </div>
       </div>
-      <p class="override-notice" :class="{ active: isCatalogOverrideEnabled }">
+      <p class="override-notice" :class="{ active: modelCatalogOverride }">
         {{ overrideNoticeText }}
       </p>
       <ModelAliasList
@@ -275,7 +282,7 @@ const handleAutoCompactUpdate = (val: string) => {
         :api-key="apiKey"
         :provider-url="providerUrl"
         :id-prefix="idPrefix"
-        :override-enabled="isCatalogOverrideEnabled"
+        :override-enabled="modelCatalogOverride"
         @update:model-value="emit('update:modelAliases', $event)"
         @fetched="fetchedModels = $event"
       />
@@ -352,22 +359,29 @@ const handleAutoCompactUpdate = (val: string) => {
   gap: $space-2;
 }
 
-.override-badge {
-  font-size: $font-size-2xs;
+.override-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.override-control-label {
+  font-size: $font-size-xs;
   font-weight: 500;
   line-height: 1;
-  padding: 3px 7px;
-  border-radius: $radius-pill;
   color: $ink-tertiary;
-  background-color: $surface-subtle;
-  border: 1px solid $line-default;
+  cursor: pointer;
+  user-select: none;
   white-space: nowrap;
-  flex-shrink: 0;
+  transition: color $duration-fast $ease-out;
+
+  &:hover {
+    color: $ink-secondary;
+  }
 
   &.active {
     color: $accent;
-    background-color: $accent-soft;
-    border-color: $accent-border;
   }
 }
 

@@ -1,4 +1,4 @@
-import { computed, getCurrentScope, onScopeDispose, ref } from 'vue';
+import { computed, ref } from 'vue';
 import type { ConfigFormPayload, PresetConfig, PresetFormData } from '../types/config';
 import { cloneModelAliases, migrateLegacyDisplayName } from '../utils/modelAliases';
 import {
@@ -11,7 +11,7 @@ import { matchesPresetIdentity } from '../utils/preset';
 import { isConfigDirty, useCodexConfig } from './useCodexConfig';
 import { useConfirm } from './useConfirm';
 import { usePresets } from './usePresets';
-import { onSettingsSaved, useSettings } from './useSettings';
+import { useSettings } from './useSettings';
 import { useToast } from './useToast';
 
 export { isConfigDirty };
@@ -27,7 +27,6 @@ export function useAppWorkflow() {
     isLaunching,
     launchApp,
     loadSettings,
-    saveSettings,
   } = useSettings();
   const { showToast } = useToast();
   const { showConfirm } = useConfirm();
@@ -38,49 +37,25 @@ export function useAppWorkflow() {
   const modalTitle = ref<string>('新增中转站配置');
   const modalInitialData = ref<PresetFormData | null>(null);
 
-  const useModelCatalogOverride = computed(() => settings.value.use_model_catalog_override);
-
-  // 切换模型列表覆盖设置成功后，立即重新拉取生效配置以保持界面状态与磁盘一致
-  const unsubscribeSettings = onSettingsSaved(async (updated, previous) => {
-    if (updated.use_model_catalog_override !== previous.use_model_catalog_override) {
-      await loadConfig();
-    }
-  });
-  if (getCurrentScope()) {
-    onScopeDispose(unsubscribeSettings);
-  }
-
   const activePreset = computed(() => {
-    return presets.value.find((p) =>
-      isPresetActive(p, currentConfig, {
-        compareAliases: useModelCatalogOverride.value,
-      })
-    );
+    return presets.value.find((p) => isPresetActive(p, currentConfig));
   });
 
   const toSavePayload = (data: ConfigFormPayload) => {
-    const base = {
+    const overrideEnabled = Boolean(data.modelCatalogOverride);
+    return {
       model: data.model,
       modelReasoningEffort: data.modelReasoningEffort,
+      modelCatalogOverride: overrideEnabled,
+      modelDisplayName: overrideEnabled ? data.modelDisplayName : undefined,
+      modelAliases: overrideEnabled ? data.modelAliases : undefined,
       modelContextWindow: data.modelContextWindow,
       modelAutoCompactTokenLimit: data.modelAutoCompactTokenLimit,
-    };
-    if (!useModelCatalogOverride.value) {
-      return base;
-    }
-    return {
-      ...base,
-      modelDisplayName: data.modelDisplayName,
-      modelAliases: data.modelAliases,
     };
   };
 
   const handleSaveCurrentConfig = (data: ConfigFormPayload) => {
     return saveConfig(data.key, data.providerUrl, toSavePayload(data));
-  };
-
-  const handleToggleModelCatalogOverride = (enabled: boolean) => {
-    return saveSettings({ use_model_catalog_override: enabled });
   };
 
   const applyPreset = async (preset: PresetConfig, closeModal: boolean) => {
@@ -89,13 +64,15 @@ export function useAppWorkflow() {
       handleEditPreset(preset);
       return;
     }
+    const overrideEnabled = Boolean(preset.model_catalog_override);
     const success = await saveConfig(
       preset.key,
       preset.provider_url,
       {
         model: preset.model ?? '',
         modelReasoningEffort: preset.model_reasoning_effort ?? '',
-        modelAliases: useModelCatalogOverride.value
+        modelCatalogOverride: overrideEnabled,
+        modelAliases: overrideEnabled
           ? migrateLegacyDisplayName(
               preset.model_aliases,
               preset.model,
@@ -180,7 +157,7 @@ export function useAppWorkflow() {
       return;
     }
 
-    const overrideEnabled = useModelCatalogOverride.value;
+    const overrideEnabled = Boolean(data.modelCatalogOverride);
     const matched = presets.value.find((p) =>
       matchesPresetIdentity(p, data.key, data.providerUrl)
     );
@@ -198,6 +175,10 @@ export function useAppWorkflow() {
           data.modelReasoningEffort !== undefined
             ? data.modelReasoningEffort
             : matched.model_reasoning_effort,
+        model_catalog_override:
+          data.modelCatalogOverride !== undefined
+            ? overrideEnabled
+            : Boolean(matched.model_catalog_override),
         model_aliases:
           overrideEnabled && data.modelAliases !== undefined
             ? cloneModelAliases(data.modelAliases)
@@ -231,6 +212,7 @@ export function useAppWorkflow() {
       model: data.model || '',
       model_reasoning_effort: data.modelReasoningEffort || '',
       model_aliases: cloneModelAliases(data.modelAliases),
+      model_catalog_override: overrideEnabled,
       model_context_window: normalizePositiveInt(data.modelContextWindow),
       model_auto_compact_token_limit: normalizePositiveInt(data.modelAutoCompactTokenLimit),
     };
@@ -259,6 +241,7 @@ export function useAppWorkflow() {
         preset.model,
         preset.model_display_name
       ),
+      model_catalog_override: Boolean(preset.model_catalog_override),
       model_context_window: normalizePositiveInt(preset.model_context_window),
       model_auto_compact_token_limit: normalizePositiveInt(preset.model_auto_compact_token_limit),
     };
@@ -285,7 +268,6 @@ export function useAppWorkflow() {
     isLoading,
     presets,
     settings,
-    useModelCatalogOverride,
     isLaunching,
     activePreset,
     isSettingsModalVisible,
@@ -295,7 +277,6 @@ export function useAppWorkflow() {
     modalInitialData,
     isConfigDirty,
     handleSaveCurrentConfig,
-    handleToggleModelCatalogOverride,
     handleSelectPreset,
     handleApplyPreset,
     handleRestoreDefault,

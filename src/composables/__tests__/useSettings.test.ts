@@ -26,20 +26,23 @@ describe('useSettings composable', () => {
   });
 
   describe('loadSettings', () => {
-    it('默认设置中 use_model_catalog_override 应为 false', () => {
+    it('默认设置不包含模型列表覆盖开关，且其他开关默认启用', () => {
       const { settings } = useSettings();
-      expect(DEFAULT_APP_SETTINGS.use_model_catalog_override).toBe(false);
-      expect(settings.value.use_model_catalog_override).toBe(false);
+      expect(DEFAULT_APP_SETTINGS).toEqual({
+        codex_path: '',
+        launch_kill_previous: true,
+        show_provider_presets: true,
+      });
+      expect(settings.value).toEqual(DEFAULT_APP_SETTINGS);
     });
 
-    it('成功从后端获取设置时，应正确更新 settings（含 use_model_catalog_override）', async () => {
+    it('成功从后端获取设置时，应正确更新 settings', async () => {
       mockedInvoke.mockImplementation(async (cmd) => {
         if (cmd === 'get_app_settings') {
           return {
             codex_path: 'C:\\Program Files\\ChatGPT\\ChatGPT.exe',
             launch_kill_previous: true,
-            show_provider_presets: true,
-            use_model_catalog_override: true,
+            show_provider_presets: false,
           };
         }
         if (cmd === 'detect_codex_path') {
@@ -53,8 +56,7 @@ describe('useSettings composable', () => {
 
       expect(settings.value.codex_path).toBe('C:\\Program Files\\ChatGPT\\ChatGPT.exe');
       expect(settings.value.launch_kill_previous).toBe(true);
-      expect(settings.value.show_provider_presets).toBe(true);
-      expect(settings.value.use_model_catalog_override).toBe(true);
+      expect(settings.value.show_provider_presets).toBe(false);
       expect(detectedPath.value).toBe('C:\\Program Files\\ChatGPT\\ChatGPT.exe');
     });
 
@@ -75,7 +77,6 @@ describe('useSettings composable', () => {
       expect(settings.value.codex_path).toBe('D:\\Codex\\ChatGPT.exe');
       expect(settings.value.launch_kill_previous).toBe(false);
       expect(settings.value.show_provider_presets).toBe(false);
-      expect(settings.value.use_model_catalog_override).toBe(false);
     });
 
     it('非 Tauri 浏览器环境下应跳过 invoke 并直接读取本地存储', async () => {
@@ -84,7 +85,7 @@ describe('useSettings composable', () => {
         'codex_app_settings',
         JSON.stringify({
           codex_path: 'D:\\Preview\\ChatGPT.exe',
-          use_model_catalog_override: true,
+          show_provider_presets: false,
         })
       );
 
@@ -93,7 +94,7 @@ describe('useSettings composable', () => {
 
       expect(mockedInvoke).not.toHaveBeenCalled();
       expect(settings.value.codex_path).toBe('D:\\Preview\\ChatGPT.exe');
-      expect(settings.value.use_model_catalog_override).toBe(true);
+      expect(settings.value.show_provider_presets).toBe(false);
       expect(detectedPath.value).toBeNull();
     });
   });
@@ -107,24 +108,24 @@ describe('useSettings composable', () => {
       const { settings, saveSettings } = useSettings();
       const success = await saveSettings({
         codex_path: 'E:\\ChatGPT.exe',
-        use_model_catalog_override: true,
+        show_provider_presets: false,
       });
 
       expect(success).toBe(true);
       expect(settings.value.codex_path).toBe('E:\\ChatGPT.exe');
-      expect(settings.value.use_model_catalog_override).toBe(true);
+      expect(settings.value.show_provider_presets).toBe(false);
 
       const saved = JSON.parse(localStorage.getItem('codex_app_settings') || '{}');
       expect(saved.codex_path).toBe('E:\\ChatGPT.exe');
-      expect(saved.use_model_catalog_override).toBe(true);
+      expect(saved.show_provider_presets).toBe(false);
       expect(listener).toHaveBeenCalledWith(
-        expect.objectContaining({ use_model_catalog_override: true }),
-        expect.objectContaining({ use_model_catalog_override: false })
+        expect.objectContaining({ show_provider_presets: false }),
+        expect.objectContaining({ show_provider_presets: true })
       );
 
       unsubscribe();
       mockedInvoke.mockResolvedValueOnce(undefined);
-      await saveSettings({ use_model_catalog_override: false });
+      await saveSettings({ show_provider_presets: true });
       expect(listener).toHaveBeenCalledTimes(1);
     });
 
@@ -134,10 +135,10 @@ describe('useSettings composable', () => {
       onSettingsSaved(listener);
 
       const { settings, saveSettings } = useSettings();
-      const success = await saveSettings({ use_model_catalog_override: true });
+      const success = await saveSettings({ show_provider_presets: false });
 
       expect(success).toBe(false);
-      expect(settings.value.use_model_catalog_override).toBe(false);
+      expect(settings.value.show_provider_presets).toBe(true);
       expect(localStorage.getItem('codex_app_settings')).toBeNull();
       expect(listener).not.toHaveBeenCalled();
     });
@@ -145,13 +146,13 @@ describe('useSettings composable', () => {
     it('非 Tauri 环境下保存设置应仅更新内存与 localStorage', async () => {
       delete (window as any).__TAURI_INTERNALS__;
       const { settings, saveSettings } = useSettings();
-      const success = await saveSettings({ use_model_catalog_override: true });
+      const success = await saveSettings({ show_provider_presets: false });
 
       expect(success).toBe(true);
       expect(mockedInvoke).not.toHaveBeenCalled();
-      expect(settings.value.use_model_catalog_override).toBe(true);
+      expect(settings.value.show_provider_presets).toBe(false);
       const saved = JSON.parse(localStorage.getItem('codex_app_settings') || '{}');
-      expect(saved.use_model_catalog_override).toBe(true);
+      expect(saved.show_provider_presets).toBe(false);
     });
   });
 

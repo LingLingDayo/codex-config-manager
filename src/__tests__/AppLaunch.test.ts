@@ -39,7 +39,6 @@ describe('App.vue - 启动 Codex 安装路径检测测试', () => {
           codex_path: '',
           launch_kill_previous: true,
           show_provider_presets: true,
-          use_model_catalog_override: false,
         };
       }
       if (cmd === 'detect_codex_path') {

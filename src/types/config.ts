@@ -11,6 +11,7 @@ export interface CodexConfig {
   model_reasoning_effort?: string;
   model_display_name?: string;
   model_aliases?: ModelAlias[];
+  model_catalog_override?: boolean;
   model_context_window?: number | null;
   model_auto_compact_token_limit?: number | null;
 }
@@ -21,6 +22,7 @@ export interface SaveConfigPayload {
   modelReasoningEffort?: string;
   modelDisplayName?: string;
   modelAliases?: ModelAlias[];
+  modelCatalogOverride?: boolean;
   modelContextWindow?: number | null;
   modelAutoCompactTokenLimit?: number | null;
 }
@@ -40,6 +42,7 @@ export interface PresetConfig {
   model_reasoning_effort?: string;
   model_display_name?: string;
   model_aliases?: ModelAlias[];
+  model_catalog_override?: boolean;
   model_context_window?: number | null;
   model_auto_compact_token_limit?: number | null;
   updated_at?: number;
@@ -62,6 +65,7 @@ export interface PresetFormData {
   model_reasoning_effort?: string;
   model_display_name?: string;
   model_aliases?: ModelAlias[];
+  model_catalog_override?: boolean;
   model_context_window?: number | null;
   model_auto_compact_token_limit?: number | null;
 }

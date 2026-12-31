@@ -72,6 +72,7 @@ describe('useCodexConfig composable', () => {
           { slug: 'gpt-5.6-sol', display_name: '5.6 Sol' },
           { slug: 'glm-5.3', display_name: 'GLM 5.3' },
         ],
+        model_catalog_override: true,
         model_context_window: 272000,
         model_auto_compact_token_limit: 244800,
       };
@@ -82,6 +83,7 @@ describe('useCodexConfig composable', () => {
 
       expect(currentConfig.model).toBe('gpt-5.6-sol');
       expect(currentConfig.model_display_name).toBe('5.6 Sol');
+      expect(currentConfig.model_catalog_override).toBe(true);
       expect(currentConfig.model_aliases).toEqual([
         { slug: 'gpt-5.6-sol', display_name: '5.6 Sol' },
         { slug: 'glm-5.3', display_name: 'GLM 5.3' },
@@ -152,6 +154,7 @@ describe('useCodexConfig composable', () => {
       const success = await saveConfig('sk-alias-key', 'https://api.openai.com/v1', {
         model: 'gpt-5.6-sol',
         modelReasoningEffort: 'high',
+        modelCatalogOverride: true,
         modelAliases: aliases,
       });
 
@@ -163,11 +166,24 @@ describe('useCodexConfig composable', () => {
           providerUrl: 'https://api.openai.com/v1',
           model: 'gpt-5.6-sol',
           modelReasoningEffort: 'high',
+          modelCatalogOverride: true,
           modelAliases: aliases,
         })
       );
+      expect(currentConfig.model_catalog_override).toBe(true);
       expect(currentConfig.model_display_name).toBe('5.6 Sol');
       expect(currentConfig.model_aliases).toEqual(aliases);
+
+      // 显式关闭覆盖时同步清空本地 model_aliases 以与磁盘配置保持一致
+      mockedInvoke.mockResolvedValueOnce(undefined);
+      const offSuccess = await saveConfig('sk-alias-key', 'https://api.openai.com/v1', {
+        model: 'gpt-5.6-sol',
+        modelCatalogOverride: false,
+      });
+      expect(offSuccess).toBe(true);
+      expect(currentConfig.model_catalog_override).toBe(false);
+      expect(currentConfig.model_aliases).toEqual([]);
+      expect(currentConfig.model_display_name).toBe('');
     });
 
     it('payload 携带上下文长度配置时应透传字符串值并在清空时传空串移除', async () => {
@@ -290,6 +306,7 @@ describe('useCodexConfig composable', () => {
       currentConfig.model_reasoning_effort = 'high';
       currentConfig.model_display_name = 'Some Alias';
       currentConfig.model_aliases = [{ slug: 'gpt-5.6-sol', display_name: 'Some Alias' }];
+      currentConfig.model_catalog_override = true;
       currentConfig.model_context_window = 272000;
       currentConfig.model_auto_compact_token_limit = 244800;
       localStorage.setItem('codex_current_config', 'something');
@@ -303,6 +320,7 @@ describe('useCodexConfig composable', () => {
       expect(currentConfig.model_reasoning_effort).toBe('');
       expect(currentConfig.model_display_name).toBe('');
       expect(currentConfig.model_aliases).toEqual([]);
+      expect(currentConfig.model_catalog_override).toBe(false);
       expect(currentConfig.model_context_window).toBeNull();
       expect(currentConfig.model_auto_compact_token_limit).toBeNull();
       expect(localStorage.getItem('codex_current_config')).toBeNull();
@@ -353,16 +371,57 @@ describe('useCodexConfig composable', () => {
       expect(values).toContain('persistent');
     });
 
-    it('isConfigDirty 应准确识别表单变更、上下文限额变化及可选的别名比对', () => {
-      const persisted: CodexConfig = {
+    it('isConfigDirty 应准确识别表单变更、上下文限额、覆盖开关及开启时的别名比对', () => {
+      const persistedOff: CodexConfig = {
         key: 'sk-1',
         provider_url: 'https://api.openai.com/v1/',
         is_enabled: true,
         model: 'gpt-6.3-astra',
         model_reasoning_effort: 'persistent',
-        model_aliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
+        model_catalog_override: false,
+        model_aliases: [],
         model_context_window: 272000,
         model_auto_compact_token_limit: 244800,
+      };
+
+      // 关闭覆盖时，别名变化不触发未保存状态
+      expect(
+        isConfigDirty(
+          {
+            key: 'sk-1',
+            providerUrl: 'https://api.openai.com/v1',
+            model: 'gpt-6.3-astra',
+            modelReasoningEffort: 'persistent',
+            modelCatalogOverride: false,
+            modelAliases: [{ slug: 'gpt-6.3-astra', display_name: 'Different' }],
+            modelContextWindow: 272000,
+            modelAutoCompactTokenLimit: 244800,
+          },
+          persistedOff
+        )
+      ).toBe(false);
+
+      // 切换覆盖开关立即视为未保存
+      expect(
+        isConfigDirty(
+          {
+            key: 'sk-1',
+            providerUrl: 'https://api.openai.com/v1',
+            model: 'gpt-6.3-astra',
+            modelReasoningEffort: 'persistent',
+            modelCatalogOverride: true,
+            modelAliases: [],
+            modelContextWindow: 272000,
+            modelAutoCompactTokenLimit: 244800,
+          },
+          persistedOff
+        )
+      ).toBe(true);
+
+      const persistedOn: CodexConfig = {
+        ...persistedOff,
+        model_catalog_override: true,
+        model_aliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
       };
 
       expect(
@@ -372,28 +431,12 @@ describe('useCodexConfig composable', () => {
             providerUrl: 'https://api.openai.com/v1',
             model: 'gpt-6.3-astra',
             modelReasoningEffort: 'persistent',
+            modelCatalogOverride: true,
             modelAliases: [{ slug: 'gpt-6.3-astra', display_name: 'Different' }],
             modelContextWindow: 272000,
             modelAutoCompactTokenLimit: 244800,
           },
-          persisted,
-          { compareAliases: false }
-        )
-      ).toBe(false);
-
-      expect(
-        isConfigDirty(
-          {
-            key: 'sk-1',
-            providerUrl: 'https://api.openai.com/v1',
-            model: 'gpt-6.3-astra',
-            modelReasoningEffort: 'persistent',
-            modelAliases: [{ slug: 'gpt-6.3-astra', display_name: 'Different' }],
-            modelContextWindow: 272000,
-            modelAutoCompactTokenLimit: 244800,
-          },
-          persisted,
-          { compareAliases: true }
+          persistedOn
         )
       ).toBe(true);
 
@@ -404,10 +447,11 @@ describe('useCodexConfig composable', () => {
             providerUrl: 'https://api.openai.com/v1',
             model: 'gpt-6.3-astra',
             modelReasoningEffort: 'persistent',
+            modelCatalogOverride: false,
             modelContextWindow: 500000,
             modelAutoCompactTokenLimit: 244800,
           },
-          persisted
+          persistedOff
         )
       ).toBe(true);
     });

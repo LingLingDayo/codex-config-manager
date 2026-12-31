@@ -1,7 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import { mount, enableAutoUnmount } from '@vue/test-utils';
 import PresetListModal from '../PresetListModal.vue';
-import { useSettings, resetSettingsState } from '../../composables/useSettings';
 import type { CodexConfig } from '../../types/config';
 
 enableAutoUnmount(afterEach);
@@ -28,10 +27,6 @@ function mockItemRect(el: Element, top: number, height = 50) {
 }
 
 describe('PresetListModal.vue component', () => {
-  beforeEach(() => {
-    resetSettingsState();
-  });
-
   afterEach(() => {
     document.body.innerHTML = '';
   });
@@ -138,10 +133,7 @@ describe('PresetListModal.vue component', () => {
     expect(wrapper.emitted('delete-preset')?.[0]).toEqual([mockPresets[0]]);
   });
 
-  it('开启模型列表覆盖时应比对模型别名以对齐生效态口径', () => {
-    const { settings } = useSettings();
-    settings.value.use_model_catalog_override = true;
-
+  it('按账号级别的模型列表覆盖开关与别名口径判定生效态', () => {
     const wrapper = mount(PresetListModal, {
       props: {
         visible: true,
@@ -151,11 +143,13 @@ describe('PresetListModal.vue component', () => {
             name: '带别名配置',
             key: 'sk-test-123',
             provider_url: 'https://api.openai.com/v1',
+            model_catalog_override: true,
             model_aliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
           },
         ],
         currentConfig: {
           ...mockCurrentConfig,
+          model_catalog_override: true,
           model_aliases: [{ slug: 'gpt-6.3-astra', display_name: '不同别名' }],
         },
       },

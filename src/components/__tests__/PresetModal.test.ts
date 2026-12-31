@@ -234,6 +234,7 @@ describe('PresetModal.vue component', () => {
     await wrapper.find('#modal-preset-model').setValue('gpt-6.3-astra');
     await wrapper.find('#modal-preset-context-window').setValue('272000');
     await wrapper.find('#modal-preset-auto-compact').setValue('244800');
+    await wrapper.find('#modal-preset-catalog-override').trigger('click');
     await wrapper.find('.model-alias-list .btn-text:last-child').trigger('click');
     const slugInput = wrapper.find<HTMLInputElement>('input[id$="-slug"]');
     const aliasInput = wrapper.find<HTMLInputElement>('input[id$="-alias"]');
@@ -252,6 +253,7 @@ describe('PresetModal.vue component', () => {
       model: 'gpt-6.3-astra',
       model_reasoning_effort: '',
       model_aliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
+      model_catalog_override: true,
       model_context_window: 272000,
       model_auto_compact_token_limit: 244800,
     });
@@ -318,9 +320,31 @@ describe('PresetModal.vue component', () => {
     await wrapper.find('form.modal-form').trigger('submit.prevent');
     expect(wrapper.emitted('save')?.[0]?.[0]).toEqual(
       expect.objectContaining({
+        model_catalog_override: false,
         model_context_window: 1000000,
         model_auto_compact_token_limit: 1000000,
       })
     );
+  });
+
+  it('仅开启模型列表覆盖开关时应显示已配置徽章并在展开后正确回填开关状态', async () => {
+    const wrapper = mount(PresetModal, {
+      props: {
+        visible: true,
+        title: '编辑中转站配置',
+        initialData: {
+          id: 'p_override',
+          name: '覆盖模型列表站',
+          provider_url: 'https://api.example.com/v1',
+          key: 'sk-override',
+          model_catalog_override: true,
+        },
+      },
+    });
+
+    expect(wrapper.find('.configured-badge').exists()).toBe(true);
+    await wrapper.find('.more-config-toggle').trigger('click');
+    const overrideSwitch = wrapper.find('#modal-preset-catalog-override');
+    expect(overrideSwitch.attributes('aria-checked')).toBe('true');
   });
 });

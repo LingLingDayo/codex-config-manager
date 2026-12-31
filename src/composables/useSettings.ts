@@ -15,7 +15,6 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   codex_path: '',
   launch_kill_previous: true,
   show_provider_presets: true,
-  use_model_catalog_override: false,
 };
 
 export type SettingsSavedListener = (
@@ -33,9 +32,9 @@ const settingsSavedListeners = new Set<SettingsSavedListener>();
 
 function mergeSettings(raw?: Partial<AppSettings> | null): AppSettings {
   return {
-    ...DEFAULT_APP_SETTINGS,
-    ...raw,
-    use_model_catalog_override: Boolean(raw?.use_model_catalog_override),
+    codex_path: raw?.codex_path ?? DEFAULT_APP_SETTINGS.codex_path,
+    launch_kill_previous: raw?.launch_kill_previous ?? DEFAULT_APP_SETTINGS.launch_kill_previous,
+    show_provider_presets: raw?.show_provider_presets ?? DEFAULT_APP_SETTINGS.show_provider_presets,
   };
 }
 

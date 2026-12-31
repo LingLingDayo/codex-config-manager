@@ -107,10 +107,6 @@ const handleToggleProviderPresets = async (val: boolean) => {
   await saveSettings({ show_provider_presets: val });
 };
 
-const handleToggleModelCatalogOverride = async (val: boolean) => {
-  await saveSettings({ use_model_catalog_override: val });
-};
-
 const handleClose = () => {
   flushPendingPathSave();
   emit('close');
@@ -182,8 +178,8 @@ onUnmounted(() => {
               </div>
             </section>
 
-            <section class="settings-group" aria-label="界面与模型目录">
-              <div class="group-heading">界面与模型目录</div>
+            <section class="settings-group" aria-label="界面">
+              <div class="group-heading">界面</div>
 
               <div class="settings-row">
                 <SettingItem
@@ -197,22 +193,6 @@ onUnmounted(() => {
                     :model-value="settings.show_provider_presets"
                     aria-label="切换显示模型提供商预设"
                     @change="handleToggleProviderPresets"
-                  />
-                </SettingItem>
-              </div>
-
-              <div class="settings-row">
-                <SettingItem
-                  label="使用软件模型列表覆盖"
-                  label-for="settings-use-model-catalog-override"
-                  description="默认关闭以保留 Codex 原生模型列表；开启后同步本工具维护的模型列表（含 6.3-astra 持续 / ultra 模式），切换不影响当前已选中模型"
-                  direction="horizontal"
-                >
-                  <SettingSwitch
-                    id="settings-use-model-catalog-override"
-                    :model-value="settings.use_model_catalog_override"
-                    aria-label="切换使用软件模型列表覆盖"
-                    @change="handleToggleModelCatalogOverride"
                   />
                 </SettingItem>
               </div>

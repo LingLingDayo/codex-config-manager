@@ -12,6 +12,7 @@ export interface PresetComparisonTarget {
   model?: string;
   modelReasoningEffort?: string;
   modelAliases?: ModelAlias[];
+  modelCatalogOverride?: boolean;
   modelContextWindow?: number | null;
   modelAutoCompactTokenLimit?: number | null;
 }
@@ -20,6 +21,7 @@ export interface PresetMatchOptions {
   model?: string;
   modelReasoningEffort?: string;
   modelAliases?: ModelAlias[];
+  modelCatalogOverride?: boolean;
   modelContextWindow?: number | null;
   modelAutoCompactTokenLimit?: number | null;
 }
@@ -50,13 +52,18 @@ export function matchesPresetIdentity(
       return false;
     }
   }
+  if (options.modelCatalogOverride !== undefined) {
+    if (Boolean(preset.model_catalog_override) !== Boolean(options.modelCatalogOverride)) {
+      return false;
+    }
+  }
   if (options.modelAliases !== undefined) {
-    if (
-      !modelAliasesEqual(
-        normalizeModelAliases(preset.model_aliases),
-        normalizeModelAliases(options.modelAliases)
-      )
-    ) {
+    const presetAliases = migrateLegacyDisplayName(
+      preset.model_aliases,
+      preset.model,
+      preset.model_display_name
+    );
+    if (!modelAliasesEqual(presetAliases, normalizeModelAliases(options.modelAliases))) {
       return false;
     }
   }
@@ -79,16 +86,17 @@ export function matchesPresetIdentity(
   return true;
 }
 
-export function isPresetActive(
-  preset: PresetConfig,
-  currentConfig: CodexConfig,
-  options?: { compareAliases?: boolean }
-): boolean {
+export function isPresetActive(preset: PresetConfig, currentConfig: CodexConfig): boolean {
   if (!currentConfig.is_enabled) return false;
+  const presetOverride = Boolean(preset.model_catalog_override);
+  const currentOverride = Boolean(currentConfig.model_catalog_override);
+  if (presetOverride !== currentOverride) return false;
+
   return matchesPresetIdentity(preset, currentConfig.key, currentConfig.provider_url, {
     model: currentConfig.model ?? '',
     modelReasoningEffort: currentConfig.model_reasoning_effort ?? '',
-    modelAliases: options?.compareAliases ? currentConfig.model_aliases ?? [] : undefined,
+    modelCatalogOverride: currentOverride,
+    modelAliases: currentOverride ? currentConfig.model_aliases ?? [] : undefined,
     modelContextWindow: normalizePositiveInt(currentConfig.model_context_window),
     modelAutoCompactTokenLimit: normalizePositiveInt(
       currentConfig.model_auto_compact_token_limit
@@ -98,12 +106,11 @@ export function isPresetActive(
 
 /**
  * 判断当前配置与已保存预设项的完整配置内容是否一致
- * 比较维度包含：Key、Provider URL、Model、Reasoning Effort、上下文限额，及可选的 Model Aliases
+ * 比较维度包含：Key、Provider URL、Model、Reasoning Effort、上下文限额、模型列表覆盖开关，及开启覆盖时的 Model Aliases
  */
 export function isPresetContentEqual(
   preset: PresetConfig,
-  target: PresetComparisonTarget,
-  options?: { compareAliases?: boolean }
+  target: PresetComparisonTarget
 ): boolean {
   if (preset.key.trim() !== target.key.trim()) {
     return false;
@@ -121,7 +128,13 @@ export function isPresetContentEqual(
     return false;
   }
 
-  if (options?.compareAliases !== false) {
+  const presetOverride = Boolean(preset.model_catalog_override);
+  const targetOverride = Boolean(target.modelCatalogOverride);
+  if (presetOverride !== targetOverride) {
+    return false;
+  }
+
+  if (presetOverride) {
     const targetAliases = normalizeModelAliases(target.modelAliases);
     const presetAliases = migrateLegacyDisplayName(
       preset.model_aliases,

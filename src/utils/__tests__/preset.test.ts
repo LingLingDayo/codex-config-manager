@@ -107,11 +107,12 @@ describe('preset utils', () => {
       expect(isPresetActive(samplePreset, config)).toBe(true);
     });
 
-    it('启用但模型或上下文限额不同时返回 false；compareAliases 为 true 时亦比对别名', () => {
-      const detailedPreset: PresetConfig = {
+    it('启用但模型、上下文限额或模型列表覆盖口径不同时返回 false', () => {
+      const detailedPresetOff: PresetConfig = {
         ...samplePreset,
         model: 'gpt-6.3-astra',
         model_reasoning_effort: 'persistent',
+        model_catalog_override: false,
         model_aliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
         model_context_window: 272000,
         model_auto_compact_token_limit: 244800,
@@ -122,10 +123,11 @@ describe('preset utils', () => {
         is_enabled: true,
         model: 'gpt-5.6-sol',
         model_reasoning_effort: 'persistent',
+        model_catalog_override: false,
         model_context_window: 272000,
         model_auto_compact_token_limit: 244800,
       };
-      expect(isPresetActive(detailedPreset, differentModel)).toBe(false);
+      expect(isPresetActive(detailedPresetOff, differentModel)).toBe(false);
 
       const differentContext: CodexConfig = {
         key: 'sk-secret-123',
@@ -133,27 +135,48 @@ describe('preset utils', () => {
         is_enabled: true,
         model: 'gpt-6.3-astra',
         model_reasoning_effort: 'persistent',
+        model_catalog_override: false,
         model_context_window: 500000,
         model_auto_compact_token_limit: 244800,
       };
-      expect(isPresetActive(detailedPreset, differentContext)).toBe(false);
+      expect(isPresetActive(detailedPresetOff, differentContext)).toBe(false);
 
-      const sameModelNoAlias: CodexConfig = {
+      // 预设与当前配置均关闭覆盖时，忽略未生效的别名差异
+      const sameModelNoAliasOff: CodexConfig = {
         key: 'sk-secret-123',
         provider_url: 'https://api.example.com/v1',
         is_enabled: true,
         model: 'gpt-6.3-astra',
         model_reasoning_effort: 'persistent',
+        model_catalog_override: false,
         model_aliases: [],
         model_context_window: 272000,
         model_auto_compact_token_limit: 244800,
       };
-      expect(isPresetActive(detailedPreset, sameModelNoAlias, { compareAliases: false })).toBe(
-        true
-      );
-      expect(isPresetActive(detailedPreset, sameModelNoAlias, { compareAliases: true })).toBe(
-        false
-      );
+      expect(isPresetActive(detailedPresetOff, sameModelNoAliasOff)).toBe(true);
+
+      // 预设开启覆盖但当前配置未开启覆盖时返回 false
+      const detailedPresetOn: PresetConfig = {
+        ...detailedPresetOff,
+        model_catalog_override: true,
+      };
+      expect(isPresetActive(detailedPresetOn, sameModelNoAliasOff)).toBe(false);
+
+      // 双方均开启覆盖时，别名不同返回 false，一致返回 true
+      expect(
+        isPresetActive(detailedPresetOn, {
+          ...sameModelNoAliasOff,
+          model_catalog_override: true,
+          model_aliases: [],
+        })
+      ).toBe(false);
+      expect(
+        isPresetActive(detailedPresetOn, {
+          ...sameModelNoAliasOff,
+          model_catalog_override: true,
+          model_aliases: [{ slug: 'gpt-6.3-astra', display_name: '6.3 Astra' }],
+        })
+      ).toBe(true);
     });
   });
 
@@ -246,13 +269,31 @@ describe('preset utils', () => {
       ).toBe(false);
     });
 
-    it('模型别名列表不一致时应返回 false；compareAliases 为 false 时忽略别名差异', () => {
+    it('覆盖开关不一致时返回 false；双方开启覆盖时比对别名，关闭覆盖时忽略别名差异', () => {
+      const overrideOnPreset: PresetConfig = {
+        ...samplePreset,
+        model_catalog_override: true,
+      };
       expect(
-        isPresetContentEqual(samplePreset, {
+        isPresetContentEqual(overrideOnPreset, {
           key: 'sk-secret-123',
           providerUrl: 'https://api.example.com/v1',
           model: 'gpt-4o',
           modelReasoningEffort: 'medium',
+          modelCatalogOverride: false,
+          modelAliases: [{ slug: 'gpt-4o', display_name: 'GPT-4o' }],
+          modelContextWindow: 272000,
+          modelAutoCompactTokenLimit: 244800,
+        })
+      ).toBe(false);
+
+      expect(
+        isPresetContentEqual(overrideOnPreset, {
+          key: 'sk-secret-123',
+          providerUrl: 'https://api.example.com/v1',
+          model: 'gpt-4o',
+          modelReasoningEffort: 'medium',
+          modelCatalogOverride: true,
           modelAliases: [{ slug: 'gpt-4o', display_name: '新别名' }],
           modelContextWindow: 272000,
           modelAutoCompactTokenLimit: 244800,
@@ -260,23 +301,20 @@ describe('preset utils', () => {
       ).toBe(false);
 
       expect(
-        isPresetContentEqual(
-          samplePreset,
-          {
-            key: 'sk-secret-123',
-            providerUrl: 'https://api.example.com/v1',
-            model: 'gpt-4o',
-            modelReasoningEffort: 'medium',
-            modelAliases: [],
-            modelContextWindow: 272000,
-            modelAutoCompactTokenLimit: 244800,
-          },
-          { compareAliases: false }
-        )
+        isPresetContentEqual(samplePreset, {
+          key: 'sk-secret-123',
+          providerUrl: 'https://api.example.com/v1',
+          model: 'gpt-4o',
+          modelReasoningEffort: 'medium',
+          modelCatalogOverride: false,
+          modelAliases: [],
+          modelContextWindow: 272000,
+          modelAutoCompactTokenLimit: 244800,
+        })
       ).toBe(true);
     });
 
-    it('兼容旧版单个 display_name 并正确比对别名', () => {
+    it('兼容旧版单个 display_name 并在开启覆盖时正确比对别名', () => {
       const legacyPreset: PresetConfig = {
         id: 'p2',
         name: '旧版预设',
@@ -284,6 +322,7 @@ describe('preset utils', () => {
         key: 'sk-secret-legacy',
         model: 'gpt-4',
         model_display_name: '旧版 4 号',
+        model_catalog_override: true,
       };
 
       expect(
@@ -292,6 +331,7 @@ describe('preset utils', () => {
           providerUrl: 'https://api.example.com/v1',
           model: 'gpt-4',
           modelReasoningEffort: '',
+          modelCatalogOverride: true,
           modelAliases: [{ slug: 'gpt-4', display_name: '旧版 4 号' }],
         })
       ).toBe(true);

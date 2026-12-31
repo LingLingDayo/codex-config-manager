@@ -164,6 +164,7 @@ pub fn parse_codex_config_from_content(
         model_reasoning_effort,
         model_display_name,
         model_aliases,
+        model_catalog_override: catalog_content.is_some(),
         model_context_window,
         model_auto_compact_token_limit,
     }
@@ -231,6 +232,7 @@ base_url = "https://api.example.com/v1"
         let config = parse_codex_config_from_content(Some(toml_content), None, None);
         assert_eq!(config.model, "");
         assert_eq!(config.model_reasoning_effort, "");
+        assert!(!config.model_catalog_override);
     }
 
     #[test]
@@ -246,6 +248,7 @@ base_url = "https://api.example.com/v1"
         let config = parse_codex_config_from_content(Some(toml_content), None, None);
         assert_eq!(config.model, "");
         assert_eq!(config.model_reasoning_effort, "");
+        assert!(!config.model_catalog_override);
     }
 
     #[test]
@@ -264,6 +267,7 @@ model_catalog_json = "ccm-model-catalog.json"
             parse_codex_config_from_content(Some(toml_content), None, Some(catalog_content));
         assert_eq!(config.model, "gpt-5.6-sol");
         assert_eq!(config.model_display_name, "5.6 Sol");
+        assert!(config.model_catalog_override);
         assert_eq!(config.model_aliases.len(), 2);
         assert_eq!(config.model_aliases[0].slug, "gpt-5.6-sol");
         assert_eq!(config.model_aliases[0].display_name, "5.6 Sol");

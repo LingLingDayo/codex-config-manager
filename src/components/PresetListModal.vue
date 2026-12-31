@@ -2,7 +2,6 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { Plus, X } from '@lucide/vue';
 import type { CodexConfig, PresetConfig } from '../types/config';
-import { useSettings } from '../composables/useSettings';
 import { isPresetActive as matchPresetActive } from '../utils/preset';
 import { usePresetDragReorder } from '../composables/usePresetDragReorder';
 import PresetListItem from './preset/PresetListItem.vue';
@@ -24,7 +23,6 @@ const emit = defineEmits<{
   (e: 'reorder-presets', fromIndex: number, toIndex: number): void;
 }>();
 
-const { settings } = useSettings();
 const presetListRef = ref<HTMLElement | null>(null);
 
 const {
@@ -42,9 +40,7 @@ const {
 });
 
 const isPresetActive = (preset: PresetConfig): boolean => {
-  return matchPresetActive(preset, props.currentConfig, {
-    compareAliases: Boolean(settings.value.use_model_catalog_override),
-  });
+  return matchPresetActive(preset, props.currentConfig);
 };
 
 const handleKeyDown = (e: KeyboardEvent) => {

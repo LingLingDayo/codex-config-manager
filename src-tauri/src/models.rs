@@ -23,6 +23,8 @@ pub struct CodexConfig {
     #[serde(default)]
     pub model_aliases: Vec<ModelAlias>,
     #[serde(default)]
+    pub model_catalog_override: bool,
+    #[serde(default)]
     pub model_context_window: Option<u64>,
     #[serde(default)]
     pub model_auto_compact_token_limit: Option<u64>,
@@ -43,6 +45,8 @@ pub struct PresetConfig {
     #[serde(default)]
     pub model_aliases: Vec<ModelAlias>,
     #[serde(default)]
+    pub model_catalog_override: bool,
+    #[serde(default)]
     pub model_context_window: Option<u64>,
     #[serde(default)]
     pub model_auto_compact_token_limit: Option<u64>,
@@ -62,8 +66,6 @@ pub struct AppSettings {
     pub launch_kill_previous: bool,
     #[serde(default = "default_true")]
     pub show_provider_presets: bool,
-    #[serde(default)]
-    pub use_model_catalog_override: bool,
 }
 
 impl Default for AppSettings {
@@ -72,7 +74,6 @@ impl Default for AppSettings {
             codex_path: String::new(),
             launch_kill_previous: true,
             show_provider_presets: true,
-            use_model_catalog_override: false,
         }
     }
 }

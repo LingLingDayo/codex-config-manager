@@ -139,6 +139,7 @@ describe('CurrentConfigCard.vue component', () => {
       model: mockConfig.model,
       modelReasoningEffort: mockConfig.model_reasoning_effort,
       modelAliases: mockConfig.model_aliases,
+      modelCatalogOverride: false,
       modelContextWindow: null,
       modelAutoCompactTokenLimit: null,
     });
@@ -268,7 +269,7 @@ describe('CurrentConfigCard.vue component', () => {
     );
   });
 
-  it('根据 modelCatalogOverride 控制模型别名变更是否计入未保存与更新状态', async () => {
+  it('在抽屉中切换模型列表覆盖开关仅修改未保存表单态，点击保存后才随配置提交', async () => {
     const basePreset = {
       id: 'preset_override',
       name: '覆盖测试预设',
@@ -277,35 +278,56 @@ describe('CurrentConfigCard.vue component', () => {
       model: mockConfig.model,
       model_reasoning_effort: mockConfig.model_reasoning_effort,
       model_aliases: [{ slug: 'gpt-4o', display_name: '4o 预设别名' }],
+      model_catalog_override: false,
     };
 
     const offWrapper = mount(CurrentConfigCard, {
       props: {
-        config: { ...mockConfig, model_aliases: [], model_display_name: '' },
+        config: {
+          ...mockConfig,
+          model_aliases: [],
+          model_display_name: '',
+          model_catalog_override: false,
+        },
         isLoading: false,
         presets: [basePreset],
-        modelCatalogOverride: false,
       },
     });
 
     expect(offWrapper.find('.dirty-dot').exists()).toBe(false);
     expect(offWrapper.find('.card-header .btn-text-action').exists()).toBe(false);
 
+    // 覆盖关闭时修改别名不触发未保存状态
     const offDrawer = offWrapper.findComponent({ name: 'ConfigDrawer' });
     offDrawer.vm.$emit('update:modelAliases', [{ slug: 'gpt-4o', display_name: '新别名' }]);
     await offWrapper.vm.$nextTick();
     expect(offWrapper.find('.dirty-dot').exists()).toBe(false);
     expect(offWrapper.find('.card-header .btn-text-action').exists()).toBe(false);
 
+    // 仅开启覆盖开关不会立即提交 save-config，但会进入未保存与待更新状态
+    offDrawer.vm.$emit('update:modelCatalogOverride', true);
+    await offWrapper.vm.$nextTick();
+    expect(offWrapper.emitted('save-config')).toBeUndefined();
+    expect(offWrapper.find('.dirty-dot').exists()).toBe(true);
+    expect(offWrapper.find('.card-header .btn-text-action').text()).toContain('更新配置');
+
+    await offWrapper.find('form.config-form').trigger('submit.prevent');
+    expect(offWrapper.emitted('save-config')?.[0]?.[0]).toEqual(
+      expect.objectContaining({
+        modelCatalogOverride: true,
+        modelAliases: [{ slug: 'gpt-4o', display_name: '新别名' }],
+      })
+    );
+
     const onWrapper = mount(CurrentConfigCard, {
       props: {
         config: {
           ...mockConfig,
           model_aliases: [{ slug: 'gpt-4o', display_name: '4o 预设别名' }],
+          model_catalog_override: true,
         },
         isLoading: false,
-        presets: [basePreset],
-        modelCatalogOverride: true,
+        presets: [{ ...basePreset, model_catalog_override: true }],
       },
     });
 

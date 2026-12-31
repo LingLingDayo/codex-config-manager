@@ -36,6 +36,7 @@ export const DEFAULT_PRESETS: PresetConfig[] = [
     model_reasoning_effort: '',
     model_display_name: '',
     model_aliases: [],
+    model_catalog_override: false,
     model_context_window: null,
     model_auto_compact_token_limit: null,
     updated_at: Date.now(),
@@ -183,6 +184,10 @@ export function usePresets() {
                     ? data.model_display_name.trim()
                     : currentList[index].model_display_name
                 ),
+          model_catalog_override:
+            data.model_catalog_override !== undefined
+              ? Boolean(data.model_catalog_override)
+              : Boolean(currentList[index].model_catalog_override),
           model_context_window:
             data.model_context_window !== undefined
               ? normalizePositiveInt(data.model_context_window)
@@ -207,6 +212,7 @@ export function usePresets() {
           data.model_aliases ??
             migrateLegacyDisplayName([], data.model, data.model_display_name)
         ),
+        model_catalog_override: Boolean(data.model_catalog_override),
         model_context_window: normalizePositiveInt(data.model_context_window),
         model_auto_compact_token_limit: normalizePositiveInt(data.model_auto_compact_token_limit),
         updated_at: Date.now(),
